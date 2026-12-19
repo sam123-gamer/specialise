@@ -65,9 +65,9 @@ export function start(root: string, turns: Turn[], options: Partial<SessionOptio
   const session = new Session({
     root, provider, model: "test", retryDelayMs: 1,
     ...options,
-    approve: async (proposal, signal): Promise<Approval> => {
+    approve: async (proposal, signal, from): Promise<Approval> => {
       asked.push(proposal);
-      return options.approve ? options.approve(proposal, signal) : "once";
+      return options.approve ? options.approve(proposal, signal, from) : "once";
     },
     onEvent: (event) => {
       events.push(event);
@@ -87,7 +87,7 @@ export async function server(
   const instance = createServer(async (request, response) => {
     let body = "";
     for await (const chunk of request) body += chunk;
-    handle(request, response, JSON.parse(body));
+    handle(request, response, body === "" ? null : JSON.parse(body));
   });
   await new Promise<void>((resolve) => instance.listen(0, "127.0.0.1", resolve));
   t.after(() => {
@@ -101,7 +101,7 @@ export async function collect(stream: AsyncIterable<ModelEvent>) {
   let text = "";
   for await (const event of stream) {
     if (event.type === "done") return { text, done: event };
-    text += event.text;
+    if (event.type === "text") text += event.text;
   }
   throw new Error("No done event");
 }

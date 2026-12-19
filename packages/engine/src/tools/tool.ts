@@ -7,6 +7,7 @@ import type { Workspace } from "../workspace.ts";
 export interface ToolEnvironment {
   workspace: Workspace;
   checkpoints: Checkpoints;
+  callId: string;
 }
 
 /**

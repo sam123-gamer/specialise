@@ -1,0 +1,10 @@
+{
+  "extends": "../engine/tsconfig.json",
+  "compilerOptions": {
+    "lib": ["es2026", "dom", "dom.iterable"],
+    "jsx": "react-jsx",
+    "types": ["node", "vite/client"]
+  },
+  "include": ["server", "shared", "web", "test"],
+  "exclude": ["web/dist"]
+}

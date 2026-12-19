@@ -19,7 +19,10 @@ const Chunk = z.object({
   choices: z.array(z.object({
     finish_reason: z.string().nullish(),
     delta: z.object({
-      content: z.string().nullish(),
+      // Mistral sends a list of parts when the model reasons.
+      content: z.union([z.string(), z.array(z.object({ type: z.string(), text: z.string().nullish() }))]).nullish(),
+      reasoning_content: z.string().nullish(),
+      reasoning: z.string().nullish(),
       refusal: z.string().nullish(),
       tool_calls: z.array(z.object({
         index: z.number().nullish(),
@@ -58,7 +61,12 @@ export async function* serverSentEvents(body: AsyncIterable<Uint8Array>): AsyncG
   if (data.length > 0) yield data.join("\n");
 }
 
-function toWire(message: Message): object[] {
+function plainText(content: string | { type: string; text?: string | null | undefined }[] | null | undefined): string {
+  if (typeof content === "string") return content;
+  return (content ?? []).map((part) => (part.type === "text" ? part.text ?? "" : "")).join("");
+}
+
+function toWire(message: Message, providerId: string): object[] {
   if (message.role === "user") return [{ role: "user", content: message.text }];
   if (message.role === "tool") {
     return message.results.map(({ callId, output, isError }) => ({
@@ -70,6 +78,8 @@ function toWire(message: Message): object[] {
   return [{
     role: "assistant",
     content: message.text || null,
+    // DeepSeek, Moonshot and others reject a tool result whose reasoning has gone missing.
+    ...(message.native?.provider === providerId ? { reasoning_content: message.native.content } : {}),
     ...(message.calls.length === 0 ? {} : {
       tool_calls: message.calls.map((call) => ({
         id: call.id,
@@ -104,6 +114,8 @@ export class OpenAICompatibleProvider implements Provider {
   readonly id: string;
   readonly #url: string;
   readonly #apiKey: string | undefined;
+  /** A few servers reject `stream_options`. Once one does, we stop sending it. */
+  #asksForUsage = true;
 
   constructor(options: OpenAICompatibleOptions) {
     const url = new URL(options.baseURL);
@@ -127,38 +139,29 @@ export class OpenAICompatibleProvider implements Provider {
   }
 
   async *#stream(request: ModelRequest, signal: AbortSignal): AsyncGenerator<ModelEvent> {
-    const response = await fetch(this.#url, {
-      method: "POST",
-      signal,
-      redirect: "error", // A redirect could carry the key and the user's code somewhere else.
-      headers: {
-        "content-type": "application/json",
-        ...(this.#apiKey === undefined ? {} : { authorization: `Bearer ${this.#apiKey}` }),
-      },
-      body: JSON.stringify({
-        model: request.model,
-        stream: true,
-        stream_options: { include_usage: true },
-        messages: [{ role: "system", content: request.system }, ...request.messages.flatMap(toWire)],
-        ...(request.tools.length === 0 ? {} : {
-          tools: request.tools.map((tool) => ({
-            type: "function",
-            function: { name: tool.name, description: tool.description, parameters: tool.inputSchema },
-          })),
-        }),
-      }),
-    });
+    let response = await this.#post(request, signal);
+    if (this.#asksForUsage && (response.status === 400 || response.status === 422)) {
+      const body = await response.text();
+      if (body.includes("stream_options")) {
+        this.#asksForUsage = false;
+        response = await this.#post(request, signal);
+      } else {
+        throw new ProviderError(kindFromStatus(response.status, body), `${this.id} answered ${response.status}: ${describe(body)}`);
+      }
+    }
     if (!response.ok || !response.body) {
       const wait = retryAfter(response.headers.get("retry-after"));
+      const body = await response.text();
       throw new ProviderError(
-        kindFromStatus(response.status),
-        `${this.id} answered ${response.status}: ${describe(await response.text())}`,
+        kindFromStatus(response.status, body),
+        `${this.id} answered ${response.status}: ${describe(body)}`,
         wait === undefined ? {} : { retryAfterMs: wait },
       );
     }
 
     let text = "";
     let model = request.model;
+    let reasoning = "";
     let finish: string | undefined;
     let refused = false;
     let usage: Usage | null = null;
@@ -188,7 +191,10 @@ export class OpenAICompatibleProvider implements Provider {
       if (!choice) continue;
       if (choice.finish_reason) finish = choice.finish_reason;
       if (choice.delta?.refusal) refused = true;
-      const said = (choice.delta?.content ?? "") + (choice.delta?.refusal ?? "");
+      reasoning += choice.delta?.reasoning_content ?? "";
+      const thought = choice.delta?.reasoning_content || choice.delta?.reasoning;
+      if (thought) yield { type: "thinking", text: thought };
+      const said = plainText(choice.delta?.content) + (choice.delta?.refusal ?? "");
       if (said !== "") {
         text += said;
         yield { type: "text", text: said };
@@ -218,7 +224,31 @@ export class OpenAICompatibleProvider implements Provider {
         role: "assistant",
         text,
         calls: [...calls.values()].map(({ id, name, json }) => parseCall(id, name, json)),
+        ...(reasoning === "" ? {} : { native: { provider: this.id, content: reasoning } }),
       },
     };
+  }
+  #post(request: ModelRequest, signal: AbortSignal): Promise<Response> {
+    return fetch(this.#url, {
+      method: "POST",
+      signal,
+      redirect: "error", // A redirect could carry the key and the user's code somewhere else.
+      headers: {
+        "content-type": "application/json",
+        ...(this.#apiKey === undefined ? {} : { authorization: `Bearer ${this.#apiKey}` }),
+      },
+      body: JSON.stringify({
+        model: request.model,
+        stream: true,
+        ...(this.#asksForUsage ? { stream_options: { include_usage: true } } : {}),
+        messages: [{ role: "system", content: request.system }, ...request.messages.flatMap((message) => toWire(message, this.id))],
+        ...(request.tools.length === 0 ? {} : {
+          tools: request.tools.map((tool) => ({
+            type: "function",
+            function: { name: tool.name, description: tool.description, parameters: tool.inputSchema },
+          })),
+        }),
+      }),
+    });
   }
 }

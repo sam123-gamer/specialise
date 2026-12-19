@@ -1,0 +1,19 @@
+{
+  "name": "@specialise/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": { "specialise": "./src/cli.ts" },
+  "scripts": {
+    "check": "tsc",
+    "test": "node --test \"test/*.test.ts\""
+  },
+  "dependencies": {
+    "@specialise/engine": "*",
+    "string-width": "^9.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
+  }
+}

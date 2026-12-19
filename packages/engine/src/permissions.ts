@@ -1,6 +1,12 @@
 import { matchesGlob } from "node:path";
 
-export type Action = "read" | "edit" | "shell";
+/**
+ * `agent` starts a sub-agent, whose own actions are each checked too.
+ * `connector` uses a tool from a connected service, with a target like `github/create_issue`.
+ * `deploy` publishes a project. `dns` drafts DNS changes; only the user can apply them.
+ */
+export const ACTIONS = ["read", "edit", "shell", "agent", "connector", "deploy", "dns"] as const;
+export type Action = (typeof ACTIONS)[number];
 export type Effect = "allow" | "ask" | "deny";
 
 export interface Rule {
@@ -19,6 +25,10 @@ export const DEFAULT_RULES: readonly Rule[] = [
   { effect: "ask", action: "edit", pattern: "**" },
   { effect: "deny", action: "edit", pattern: "**/.git/**" },
   { effect: "ask", action: "shell", pattern: "*" },
+  { effect: "allow", action: "agent", pattern: "**" },
+  { effect: "ask", action: "connector", pattern: "**" },
+  { effect: "ask", action: "deploy", pattern: "**" },
+  { effect: "allow", action: "dns", pattern: "**" },
 ];
 
 /** Characters that let one command carry another: chaining, substitution, redirection. */

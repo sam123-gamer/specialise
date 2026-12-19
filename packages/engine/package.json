@@ -6,6 +6,7 @@
   "exports": "./src/index.ts",
   "scripts": {
     "check": "tsc",
+    "providers": "node scripts/check-providers.ts",
     "test": "node --test \"test/*.test.ts\""
   },
   "dependencies": {

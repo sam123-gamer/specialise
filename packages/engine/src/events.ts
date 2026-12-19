@@ -20,12 +20,19 @@ export interface ProposedAction {
   target: string;
   preview: string;
   reversible: boolean;
+  /** Too important to approve in advance, so every time needs its own answer. */
+  onceOnly?: boolean;
 }
 
 export type EventBody =
   | { type: "run_started"; prompt: string }
   | { type: "state"; state: EngineState }
   | { type: "text"; text: string }
+  | { type: "thinking"; text: string }
+  /** A sub-agent began. Its own events follow, marked with its id. */
+  | { type: "agent_started"; id: string; callId: string; title: string; task: string; model: string }
+  /** The conversation was condensed so that it still fits in the model's memory. */
+  | { type: "compacted"; summary: string }
   /** Text shown since the last turn came from an answer that broke off. Discard it. */
   | { type: "turn_discarded" }
   | { type: "retrying"; reason: string; attempt: number; delayMs: number }
@@ -39,4 +46,10 @@ export type EventBody =
   | { type: "run_finished"; status: RunStatus; detail?: string }
   | { type: "undone"; restored: string[]; skipped: string[] };
 
-export type EngineEvent = EventBody & { seq: number; runId: string; at: string };
+export type EngineEvent = EventBody & {
+  seq: number;
+  runId: string;
+  at: string;
+  /** Which sub-agent this came from. Missing means the main agent. */
+  agent?: string;
+};

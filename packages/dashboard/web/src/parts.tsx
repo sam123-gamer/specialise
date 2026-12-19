@@ -1,0 +1,165 @@
+/** Small pieces used on every page. */
+import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type MouseEvent, type ReactNode } from "react";
+import type { Chat } from "../../shared/types.ts";
+import { go } from "./state.ts";
+
+export function Link({ to, children, ...rest }: { to: string; children: ReactNode; className?: string; "aria-current"?: "page" | undefined }) {
+  const open = (event: MouseEvent) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey) return; // The key is kept per tab, so a new one will ask for the link.
+    event.preventDefault();
+    go(to);
+  };
+  return <a href={to} onClick={open} {...rest}>{children}</a>;
+}
+
+/** A button that shows when its work is under way, and can't be pressed twice. */
+export function Button({ kind = "plain", busy, children, onClick, ...rest }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onClick"> & {
+  kind?: "solid" | "plain" | "quiet" | "danger"; busy?: boolean; onClick?(): unknown;
+}) {
+  const [working, setWorking] = useState(false);
+  const here = useRef(true);
+  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
+  const press = async () => {
+    const result = onClick?.();
+    if (!(result instanceof Promise)) return;
+    setWorking(true);
+    await result.finally(() => { if (here.current) setWorking(false); });
+  };
+  const waiting = busy || working;
+  return (
+    <button type="button" className={`button ${kind}`} {...rest} disabled={rest.disabled || waiting} aria-busy={waiting || undefined} {...(onClick ? { onClick: () => void press() } : {})}>
+      {children}
+    </button>
+  );
+}
+
+export type Tone = "off" | "work" | "ask" | "good" | "bad";
+
+/** A round signal lamp, like the ones on the website's job board. Always sits beside words that say the same. */
+export const Lamp = ({ tone }: { tone: Tone }) => <i className={`lamp ${tone}`} aria-hidden="true" />;
+
+export function chatStatus({ state, status, subAgents = [] }: Pick<Chat, "state" | "status"> & Partial<Pick<Chat, "subAgents">>): { tone: Tone; text: string } {
+  if (state === "awaiting_approval" || subAgents.some((agent) => agent.state === "awaiting_approval")) return { tone: "ask", text: "Needs you" };
+  if (state === "paused") return { tone: "ask", text: "Paused" };
+  if (status === "running") return { tone: "work", text: state === "running_tool" ? "Working" : "Thinking" };
+  return {
+    new: { tone: "off", text: "Not started" }, completed: { tone: "good", text: "Finished" }, stopped: { tone: "off", text: "Stopped" },
+    refused: { tone: "bad", text: "Declined" }, limit: { tone: "bad", text: "Hit a limit" }, failed: { tone: "bad", text: "Failed" },
+    interrupted: { tone: "off", text: "Cut short when the app closed" },
+  }[status] as { tone: Tone; text: string };
+}
+
+export function Field({ label, hint, children }: { label: string; hint?: ReactNode; children(id: string, hintId: string | undefined): ReactNode }) {
+  const id = useId();
+  return (
+    <div className="field">
+      <label htmlFor={id}>{label}</label>
+      {children(id, hint ? `${id}-hint` : undefined)}
+      {hint && <p className="hint" id={`${id}-hint`}>{hint}</p>}
+    </div>
+  );
+}
+
+export function TextField({ label, hint, value, onChange, secret, autoFocus, ...rest }: {
+  label: string; hint?: ReactNode; value: string; onChange(value: string): void; secret?: boolean; placeholder?: string; autoFocus?: boolean; required?: boolean; className?: string;
+}) {
+  return (
+    <Field label={label} hint={hint}>
+      {(id, hintId) => (
+        <input id={id} aria-describedby={hintId} type={secret ? "password" : "text"} value={value} autoComplete={secret ? "new-password" : "off"}
+          autoCapitalize="off" spellCheck={false} data-1p-ignore data-lpignore="true" autoFocus={autoFocus} data-first={autoFocus || undefined} onChange={(event) => onChange(event.target.value)} {...rest} />
+      )}
+    </Field>
+  );
+}
+
+export function Choice<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: readonly (readonly [T, string])[]; onChange(value: NoInfer<T>): void }) {
+  const name = useId();
+  return (
+    <fieldset className="choice">
+      <legend className="unseen">{label}</legend>
+      {options.map(([id, text]) => (
+        <label key={id}><input type="radio" name={name} checked={id === value} onChange={() => onChange(id)} /><span>{text}</span></label>
+      ))}
+    </fieldset>
+  );
+}
+
+export function Switch({ on, label, onChange }: { on: boolean; label: string; onChange(on: boolean): void }) {
+  return <button type="button" role="switch" aria-checked={on} aria-label={label} className="switch" onClick={() => onChange(!on)}><i /></button>;
+}
+
+/** The browser's own dialog, which keeps the keyboard inside and closes with Escape. */
+export function Dialog({ title, onClose, children, wide }: { title: string; onClose(): void; children: ReactNode; wide?: boolean }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const id = useId();
+  useEffect(() => {
+    const dialog = ref.current;
+    if (dialog && !dialog.open) {
+      dialog.showModal();
+      // Opening moves the keyboard to the Close button, which is rarely what anyone wants first.
+      (dialog.querySelector<HTMLElement>("[data-first]") ?? dialog.querySelector<HTMLElement>("input:not([type=radio]), select, textarea"))?.focus();
+    }
+    return () => dialog?.close();
+  }, []);
+  return (
+    <dialog ref={ref} aria-labelledby={id} className={wide ? "wide" : ""} onCancel={(event) => { event.preventDefault(); onClose(); }}
+      onMouseDown={(event) => { if (event.target === ref.current) onClose(); }}>
+      <div className="dialog-body">
+        <header><h2 id={id}>{title}</h2><Button kind="quiet" onClick={onClose}>Close</Button></header>
+        {children}
+      </div>
+    </dialog>
+  );
+}
+
+/** Added and removed lines. The signs stay, so it reads without colour. */
+export function Diff({ text, max }: { text: string; max?: number }) {
+  const [all, setAll] = useState(false);
+  const lines = text.split("\n");
+  const shown = max === undefined || all ? lines : lines.slice(0, max);
+  return (
+    <div className="code diff" tabIndex={0} role="region" aria-label="Changes">
+      <pre>{shown.map((line, i) => (
+        <span key={i} className={line.startsWith("@@") ? "place" : line.startsWith("+") ? "added" : line.startsWith("-") ? "removed" : ""}>{line || " "}{"\n"}</span>
+      ))}</pre>
+      {shown.length < lines.length && <Button kind="quiet" onClick={() => setAll(true)}>Show {lines.length - shown.length} more lines</Button>}
+    </div>
+  );
+}
+
+export const Output = ({ text }: { text: string }) => <div className="code" tabIndex={0} role="region" aria-label="Output"><pre>{text}</pre></div>;
+
+export function Empty({ title, children }: { title: string; children?: ReactNode }) {
+  return <div className="empty"><h2>{title}</h2>{children}</div>;
+}
+
+export function Page({ title, lead, actions, children }: { title: string; lead?: ReactNode; actions?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="page">
+      <header className="page-head"><div><h1>{title}</h1>{lead && <p>{lead}</p>}</div>{actions && <div className="actions">{actions}</div>}</header>
+      {children}
+    </div>
+  );
+}
+
+/** What a page shows while it waits, or when asking failed. */
+export function Waiting({ loading, error, reload, what }: { loading: boolean; error?: string | undefined; reload(): unknown; what: string }) {
+  if (error) return <div className="problem" role="alert"><p>{error}</p><Button onClick={reload}>Try again</Button></div>;
+  return loading ? <p className="loading" role="status">Loading {what}</p> : null;
+}
+
+const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+export function ago(time: string | number): string {
+  const seconds = (new Date(time).getTime() - Date.now()) / 1000;
+  for (const [unit, size] of [["day", 86_400], ["hour", 3600], ["minute", 60]] as const) {
+    if (Math.abs(seconds) >= size) return relative.format(Math.round(seconds / size), unit);
+  }
+  return "just now";
+}
+export const Ago = ({ time }: { time: string | number }) => <time dateTime={new Date(time).toISOString()} title={new Date(time).toLocaleString()}>{ago(time)}</time>;
+
+export const tokens = (n: number): string => (n < 1000 ? String(n) : n < 1e6 ? `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}K` : `${(n / 1e6).toFixed(1)}M`);
+export const folderName = (path: string): string => path.split("/").filter(Boolean).at(-1) ?? path;
+export const gigabytes = (bytes: number): string => (bytes / 1e9).toFixed(1);
+export const External = ({ href, children }: { href: string; children: ReactNode }) => <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;

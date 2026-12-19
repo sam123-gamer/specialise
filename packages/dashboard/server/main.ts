@@ -1,0 +1,62 @@
+#!/usr/bin/env node
+import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { parseArgs } from "node:util";
+import { keyStore, loadSettings, settingsPath } from "@specialise/engine";
+import { startApp } from "./app.ts";
+
+const { values } = parseArgs({
+  options: {
+    port: { type: "string", default: "4174" },
+    data: { type: "string", default: join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "specialise") },
+    "no-open": { type: "boolean" },
+  },
+});
+
+const web = join(import.meta.dirname, "..", "web", "dist");
+if (!existsSync(join(web, "index.html"))) {
+  console.error("The dashboard hasn't been built yet. Start it with: npm run dashboard");
+  process.exit(1);
+}
+const port = Number(values.port);
+if (!Number.isInteger(port) || port < 0 || port > 65_535) {
+  console.error("--port needs a number from 0 to 65535.");
+  process.exit(1);
+}
+
+const secret = randomBytes(32).toString("base64url");
+const path = settingsPath();
+const app = await startApp({
+  database: join(values.data, "specialise.db"), keys: keyStore(), settings: await loadSettings(path), settingsPath: path,
+  port, secret, web,
+}).catch((error: NodeJS.ErrnoException) => {
+  console.error(error.code === "EADDRINUSE" ? `Port ${port} is in use, perhaps by another copy of SPECIALISE. Close it, or add --port 4180.` : error);
+  process.exit(1);
+});
+
+// The part after # is never sent over the network or written to logs.
+const link = `http://127.0.0.1:${app.port}/#key=${secret}`;
+console.log(`SPECIALISE is running. Open this link, and don't share it:\n\n  ${link}\n\nPress Ctrl+C to stop.`);
+
+if (!values["no-open"] && process.platform === "darwin") {
+  // Other users of this computer can see a command's arguments, so the link goes through a private file.
+  const page = join(values.data, "open.html");
+  await mkdir(values.data, { recursive: true, mode: 0o700 });
+  await writeFile(page, `<!doctype html><meta charset="utf-8"><title>SPECIALISE</title><script>location.replace(${JSON.stringify(link)})</script>`, { mode: 0o600 });
+  execFile("/usr/bin/open", [page], () => {});
+  // Commands that agents run could read it, so it doesn't stay.
+  setTimeout(() => void rm(page, { force: true }), 10_000).unref();
+}
+
+let closing = false;
+for (const name of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+  process.on(name, () => {
+    if (closing) process.exit(1);
+    closing = true;
+    void app.close().finally(() => process.exit(0));
+  });
+}

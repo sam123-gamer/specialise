@@ -13,6 +13,9 @@ function decode(data: Buffer, shown: string): string {
   }
 }
 
+/** Files with more differing lines than this are shown as one block, to stay quick. */
+const MAX_COMPARED = 4_000_000;
+
 /** The changed lines in full, so an approval never hides part of an edit. */
 export function describeChange(before: string, after: string): string {
   const old = before === "" ? [] : before.split("\n");
@@ -24,11 +27,36 @@ export function describeChange(before: string, after: string): string {
     end < old.length - start && end < next.length - start &&
     old[old.length - 1 - end] === next[next.length - 1 - end]
   ) end += 1;
-  return [
-    `@@ line ${start + 1} @@`,
-    ...old.slice(start, old.length - end).map((line) => `-${line}`),
-    ...next.slice(start, next.length - end).map((line) => `+${line}`),
-  ].join("\n");
+  const a = old.slice(start, old.length - end);
+  const b = next.slice(start, next.length - end);
+  const width = b.length + 1;
+  // common[i * width + j] is how many lines a[i..] and b[j..] share, in order.
+  const common = a.length * b.length <= MAX_COMPARED ? new Uint32Array((a.length + 1) * width) : null;
+  if (common) {
+    for (let i = a.length - 1; i >= 0; i -= 1) {
+      for (let j = b.length - 1; j >= 0; j -= 1) {
+        common[i * width + j] = a[i] === b[j]
+          ? (common[(i + 1) * width + j + 1] as number) + 1
+          : Math.max(common[(i + 1) * width + j] as number, common[i * width + j + 1] as number);
+      }
+    }
+  }
+  const rows: string[] = [];
+  let inside = false;
+  for (let i = 0, j = 0; i < a.length || j < b.length;) {
+    if (common && i < a.length && j < b.length && a[i] === b[j]) {
+      inside = false;
+      i += 1;
+      j += 1;
+      continue;
+    }
+    if (!inside) rows.push(`@@ line ${start + i + 1} @@`);
+    inside = true;
+    const removing = i < a.length && (j >= b.length || !common || (common[(i + 1) * width + j] as number) >= (common[i * width + j + 1] as number));
+    if (removing) rows.push(`-${a[i++]}`);
+    else rows.push(`+${b[j++]}`);
+  }
+  return rows.join("\n");
 }
 
 export const readFileTool = defineTool({
@@ -60,23 +88,26 @@ export const readFileTool = defineTool({
 
 export const editFileTool = defineTool({
   name: "edit_file",
-  description: "Replace text in an existing file. old_text must match exactly, including spaces, and appear once. Include nearby lines to make it unique. Read the file first.",
+  description: "Replace text in an existing file. old_text must match exactly, including spaces, and appear once unless replace_all is set. Include nearby lines to make it unique. Read the file first.",
   input: z.object({
     path: z.string().min(1),
     old_text: z.string().min(1),
     new_text: z.string(),
+    replace_all: z.boolean().optional().describe("Change every place old_text appears, such as when renaming"),
   }),
-  async prepare({ path, old_text, new_text }, { workspace, checkpoints }) {
+  async prepare({ path, old_text, new_text, replace_all = false }, { workspace, checkpoints }) {
     const file = await workspace.locate(path);
     const data = await readIfPresent(file.absolute);
     if (data === null) throw new Error(`${file.shown} doesn't exist. Use write_file to create it.`);
     const before = decode(data, file.shown);
     const at = before.indexOf(old_text);
     if (at === -1) throw new Error(`old_text wasn't found in ${file.shown}. Read the file and copy it exactly.`);
-    if (before.indexOf(old_text, at + 1) !== -1) {
-      throw new Error(`old_text appears more than once in ${file.shown}. Include more surrounding lines.`);
+    if (!replace_all && before.indexOf(old_text, at + 1) !== -1) {
+      throw new Error(`old_text appears more than once in ${file.shown}. Include more surrounding lines, or set replace_all.`);
     }
-    const after = before.slice(0, at) + new_text + before.slice(at + old_text.length);
+    const after = replace_all
+      ? before.split(old_text).join(new_text)
+      : before.slice(0, at) + new_text + before.slice(at + old_text.length);
     if (after === before) throw new Error("new_text is the same as old_text.");
     return {
       proposal: { action: "edit", target: file.shown, preview: describeChange(before, after), reversible: true },

@@ -18,6 +18,8 @@ export type StopReason = "end" | "tools" | "length" | "refusal";
 
 export type ModelEvent =
   | { type: "text"; text: string }
+  /** Reasoning, for showing progress only. It is never part of the answer. */
+  | { type: "thinking"; text: string }
   | {
       type: "done";
       message: AssistantMessage;
@@ -30,6 +32,8 @@ export type ModelEvent =
 
 export interface Provider {
   readonly id: string;
+  /** How many tokens of conversation the model can hold, when the provider knows. */
+  contextSize?(model: string, signal: AbortSignal): Promise<number | undefined>;
   /** Yields text as it arrives, then exactly one `done`. Throws ProviderError otherwise. */
   stream(request: ModelRequest, signal: AbortSignal): AsyncIterable<ModelEvent>;
 }
@@ -40,7 +44,9 @@ export type ProviderErrorKind =
   | "overloaded"
   | "network"
   | "bad_output"
-  | "bad_request";
+  | "bad_request"
+  /** The conversation no longer fits in the model's memory. */
+  | "too_long";
 
 const RETRYABLE: readonly ProviderErrorKind[] = ["rate_limit", "overloaded", "network", "bad_output"];
 
@@ -60,7 +66,12 @@ export class ProviderError extends Error {
   }
 }
 
-export function kindFromStatus(status: number): ProviderErrorKind {
+/** How providers say a conversation is too big. There's no shared code for it. */
+const TOO_LONG = /context[ _-]?(length|window|size|limit)|maximum context|prompt is too long|too many (input )?tokens|exceeds? the (model's )?(available |maximum )?(context|input)|input (is too long|length)/i;
+
+export function kindFromStatus(status: number, detail = ""): ProviderErrorKind {
+  if ((status === 400 || status === 413 || status === 422 || status === 500) && TOO_LONG.test(detail)) return "too_long";
+  if (status === 413) return "too_long";
   if (status === 401 || status === 403) return "auth";
   if (status === 429) return "rate_limit";
   if (status === 408) return "network";

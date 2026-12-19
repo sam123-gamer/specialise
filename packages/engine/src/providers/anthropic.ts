@@ -30,7 +30,7 @@ function toProviderError(error: unknown): ProviderError {
   if (error instanceof Anthropic.APIError) {
     // An error sent partway through a stream has a type but no status.
     const byType = error.type ? KINDS[error.type] : undefined;
-    const kind = byType ?? (error.status === undefined ? "network" : kindFromStatus(error.status));
+    const kind = byType ?? (error.status === undefined ? "network" : kindFromStatus(error.status, error.message));
     const wait = retryAfter(error.headers?.get("retry-after"));
     return new ProviderError(kind, error.message, { cause: error, ...(wait === undefined ? {} : { retryAfterMs: wait }) });
   }
@@ -99,7 +99,7 @@ export class AnthropicProvider implements Provider {
         {
           model: request.model,
           max_tokens: maxTokens,
-          ...(adaptive ? { thinking: { type: "adaptive" as const }, output_config: { effort } } : {}),
+          ...(adaptive ? { thinking: { type: "adaptive" as const, display: "summarized" as const }, output_config: { effort } } : {}),
           cache_control: { type: "ephemeral" },
           system: request.system,
           tools: request.tools.map((tool) => ({
@@ -118,6 +118,8 @@ export class AnthropicProvider implements Provider {
           partial.set(event.index, "");
         } else if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
           yield { type: "text", text: event.delta.text };
+        } else if (event.type === "content_block_delta" && event.delta.type === "thinking_delta") {
+          yield { type: "thinking", text: event.delta.thinking };
         } else if (event.type === "content_block_delta" && event.delta.type === "input_json_delta") {
           partial.set(event.index, (partial.get(event.index) ?? "") + event.delta.partial_json);
         }

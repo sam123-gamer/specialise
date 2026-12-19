@@ -5,7 +5,9 @@
   "engines": { "node": ">=24" },
   "workspaces": ["packages/*"],
   "scripts": {
-    "engine": "node packages/engine/src/cli.ts",
+    "dashboard": "npm start -w @specialise/dashboard --",
+    "engine": "node packages/cli/src/cli.ts",
+    "providers": "npm run providers -w @specialise/engine",
     "test": "npm test --workspaces",
     "check": "npm run check --workspaces && node agents/check.ts"
   }

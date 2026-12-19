@@ -132,7 +132,7 @@ test("anthropic: reasoning is sent back exactly as it came", async (t) => {
   });
   assert.deepEqual(await session.send("read it"), { status: "completed", text: "Done" });
   const [first, second] = bodies;
-  assert.deepEqual(first.thinking, { type: "adaptive" });
+  assert.deepEqual(first.thinking, { type: "adaptive", display: "summarized" });
   assert.deepEqual(second.system, first.system);
   assert.deepEqual(second.tools, first.tools);
   assert.deepEqual(second.messages[0], first.messages[0]);
