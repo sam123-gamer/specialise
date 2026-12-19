@@ -1,0 +1,113 @@
+import { z } from "zod";
+import { hash, readIfPresent } from "../checkpoints.ts";
+import { clip, defineTool } from "./tool.ts";
+
+const MAX_LINES = 2000;
+
+function decode(data: Buffer, shown: string): string {
+  try {
+    // Keeps a byte order mark, so editing a file doesn't silently remove it.
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(data);
+  } catch {
+    throw new Error(`${shown} isn't a text file.`);
+  }
+}
+
+/** The changed lines in full, so an approval never hides part of an edit. */
+export function describeChange(before: string, after: string): string {
+  const old = before === "" ? [] : before.split("\n");
+  const next = after === "" ? [] : after.split("\n");
+  let start = 0;
+  while (start < old.length && start < next.length && old[start] === next[start]) start += 1;
+  let end = 0;
+  while (
+    end < old.length - start && end < next.length - start &&
+    old[old.length - 1 - end] === next[next.length - 1 - end]
+  ) end += 1;
+  return [
+    `@@ line ${start + 1} @@`,
+    ...old.slice(start, old.length - end).map((line) => `-${line}`),
+    ...next.slice(start, next.length - end).map((line) => `+${line}`),
+  ].join("\n");
+}
+
+export const readFileTool = defineTool({
+  name: "read_file",
+  description: `Read a text file in the project. Returns numbered lines, up to ${MAX_LINES} at a time. Use start_line to continue a long file. The numbers aren't part of the file.`,
+  input: z.object({
+    path: z.string().min(1).describe("Path relative to the project folder"),
+    start_line: z.int().min(1).optional(),
+  }),
+  async prepare({ path, start_line = 1 }, { workspace }) {
+    const file = await workspace.locate(path);
+    return {
+      proposal: { action: "read", target: file.shown, preview: `Read ${file.shown}`, reversible: true },
+      async execute() {
+        const data = await readIfPresent(file.absolute);
+        if (data === null) throw new Error(`${file.shown} doesn't exist.`);
+        if (data.length === 0) return "(empty file)";
+        const lines = decode(data, file.shown).split("\n");
+        if (start_line > lines.length) throw new Error(`${file.shown} has only ${lines.length} lines.`);
+        const part = lines.slice(start_line - 1, start_line - 1 + MAX_LINES);
+        const last = start_line - 1 + part.length;
+        const body = part.map((line, i) => `${start_line + i}\t${line}`).join("\n");
+        const more = last < lines.length ? `\n\n[${lines.length - last} more lines, starting at ${last + 1}]` : "";
+        return clip(body, 100_000) + more;
+      },
+    };
+  },
+});
+
+export const editFileTool = defineTool({
+  name: "edit_file",
+  description: "Replace text in an existing file. old_text must match exactly, including spaces, and appear once. Include nearby lines to make it unique. Read the file first.",
+  input: z.object({
+    path: z.string().min(1),
+    old_text: z.string().min(1),
+    new_text: z.string(),
+  }),
+  async prepare({ path, old_text, new_text }, { workspace, checkpoints }) {
+    const file = await workspace.locate(path);
+    const data = await readIfPresent(file.absolute);
+    if (data === null) throw new Error(`${file.shown} doesn't exist. Use write_file to create it.`);
+    const before = decode(data, file.shown);
+    const at = before.indexOf(old_text);
+    if (at === -1) throw new Error(`old_text wasn't found in ${file.shown}. Read the file and copy it exactly.`);
+    if (before.indexOf(old_text, at + 1) !== -1) {
+      throw new Error(`old_text appears more than once in ${file.shown}. Include more surrounding lines.`);
+    }
+    const after = before.slice(0, at) + new_text + before.slice(at + old_text.length);
+    if (after === before) throw new Error("new_text is the same as old_text.");
+    return {
+      proposal: { action: "edit", target: file.shown, preview: describeChange(before, after), reversible: true },
+      async execute(runId) {
+        await checkpoints.write(runId, await workspace.locate(path), hash(data), Buffer.from(after));
+        return `Edited ${file.shown}.`;
+      },
+    };
+  },
+});
+
+export const writeFileTool = defineTool({
+  name: "write_file",
+  description: "Create a file, or replace all of an existing one. Prefer edit_file for changes to existing files.",
+  input: z.object({ path: z.string().min(1), content: z.string() }),
+  async prepare({ path, content }, { workspace, checkpoints }) {
+    const file = await workspace.locate(path);
+    const data = await readIfPresent(file.absolute);
+    const before = data === null ? "" : decode(data, file.shown);
+    if (data !== null && before === content) throw new Error(`${file.shown} already has this content.`);
+    return {
+      proposal: {
+        action: "edit",
+        target: file.shown,
+        preview: `${data === null ? "New file" : "Replace file"}\n${describeChange(before, content)}`,
+        reversible: true,
+      },
+      async execute(runId) {
+        await checkpoints.write(runId, await workspace.locate(path), hash(data), Buffer.from(content));
+        return `${data === null ? "Created" : "Replaced"} ${file.shown}.`;
+      },
+    };
+  },
+});

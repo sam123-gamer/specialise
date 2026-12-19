@@ -1,0 +1,12 @@
+{
+  "name": "specialise",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "workspaces": ["packages/*"],
+  "scripts": {
+    "engine": "node packages/engine/src/cli.ts",
+    "test": "npm test --workspaces",
+    "check": "npm run check --workspaces && node agents/check.ts"
+  }
+}
