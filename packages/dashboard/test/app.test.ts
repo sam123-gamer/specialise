@@ -102,6 +102,8 @@ test("a task asks, edits, saves and can be undone, then carries on after a resta
   await one.call("undo", { id: chat.id });
   await assert.rejects(readFile(join(work, "new.txt")));
   assert.equal((await one.call("overview")).chats[0].tokensOut, 6);
+  const days = await one.call("days", { count: 7 });
+  assert.deepEqual([days.length, days[6].runs, days[6].finished, days[6].tokensIn, days[6].tokensOut, days[0].runs], [7, 1, 1, 18, 6, 0]);
   assert.ok((await one.call("history", { query: "new.txt", limit: 10 })).length > 0);
   await one.close();
 

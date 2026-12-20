@@ -189,10 +189,13 @@ export function useTranscript(chatId: string): { transcript: Transcript | null; 
 const pathListeners = new Set<() => void>();
 export function go(path: string): void {
   if (path !== location.pathname) history.pushState(null, "", path);
+  arrive();
+}
+function arrive(): void {
   for (const listener of pathListeners) listener();
   document.querySelector("main")?.scrollTo(0, 0);
 }
-addEventListener("popstate", () => pathListeners.forEach((listener) => listener()));
+addEventListener("popstate", arrive);
 export const usePath = (): string[] => useSyncExternalStore(
   (listener) => { pathListeners.add(listener); return () => void pathListeners.delete(listener); },
   () => location.pathname,

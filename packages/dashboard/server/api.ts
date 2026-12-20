@@ -210,6 +210,7 @@ export function createApi(app: App) {
       store.log("rules", "Changed the rules", rules.map(({ effect, action, pattern }) => `${effect} ${action} ${pattern}`).join("\n"));
       changed("rules");
     }),
+    days: method(z.object({ count: z.int().min(1).max(366) }), ({ count }) => store.days(count)),
     history: method(z.object({ query: z.string().max(200), limit: z.int().min(1).max(500) }), ({ query, limit }) => store.activity(query, limit)),
   };
 

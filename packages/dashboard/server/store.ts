@@ -2,7 +2,7 @@ import { mkdirSync, chmodSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Message } from "@specialise/engine";
-import type { Activity, Chat, ChatEvent, Project } from "../shared/types.ts";
+import type { Activity, Chat, ChatEvent, DayTotals, Project } from "../shared/types.ts";
 
 /**
  * Everything the app remembers, in one file on this computer. Never keys. It
@@ -29,8 +29,47 @@ export class Store {
       CREATE TABLE IF NOT EXISTS activity (
         id INTEGER PRIMARY KEY, at TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, detail TEXT NOT NULL, chat TEXT
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS runs (id INTEGER PRIMARY KEY, day TEXT NOT NULL, status TEXT NOT NULL) STRICT;
+      CREATE TABLE IF NOT EXISTS usage (day TEXT PRIMARY KEY, tokens_in INTEGER NOT NULL, tokens_out INTEGER NOT NULL) STRICT;
       CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
     `);
+    this.#countPast();
+  }
+
+  /** Counts what happened before these totals were kept. Runs once. */
+  #countPast(): void {
+    if (this.setting("counted", false)) return;
+    this.#db.exec(`
+      INSERT INTO runs (day, status) SELECT date(body->>'at', 'localtime'), body->>'status' FROM events
+        WHERE body->>'type' = 'run_finished' AND body->>'agent' IS NULL;
+      INSERT INTO usage SELECT date(body->>'at', 'localtime') AS day,
+          sum((body->>'$.usage.input') + (body->>'$.usage.cacheRead') + (body->>'$.usage.cacheWrite')), sum(body->>'$.usage.output')
+        FROM events WHERE body->>'type' = 'model_answered' AND body->>'usage' IS NOT NULL GROUP BY day;
+    `);
+    this.saveSetting("counted", true);
+  }
+
+  /** Daily totals. They stay when a chat is deleted. */
+  addRun(status: string): void {
+    this.#db.prepare("INSERT INTO runs (day, status) VALUES (date('now', 'localtime'), ?)").run(status);
+  }
+
+  addUsage(tokensIn: number, tokensOut: number): void {
+    this.#db.prepare(`INSERT INTO usage VALUES (date('now', 'localtime'), ?, ?)
+      ON CONFLICT (day) DO UPDATE SET tokens_in = tokens_in + excluded.tokens_in, tokens_out = tokens_out + excluded.tokens_out`)
+      .run(tokensIn, tokensOut);
+  }
+
+  /** The last days, oldest first, with quiet days included. */
+  days(count: number): DayTotals[] {
+    return this.#db.prepare(`
+      WITH RECURSIVE back(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM back WHERE n + 1 < ?)
+      SELECT date('now', 'localtime', '-' || n || ' days') AS day,
+        (SELECT count(*) FROM runs WHERE runs.day = date('now', 'localtime', '-' || n || ' days')) AS runs,
+        (SELECT count(*) FROM runs WHERE runs.day = date('now', 'localtime', '-' || n || ' days') AND status = 'completed') AS finished,
+        coalesce((SELECT tokens_in FROM usage WHERE usage.day = date('now', 'localtime', '-' || n || ' days')), 0) AS tokensIn,
+        coalesce((SELECT tokens_out FROM usage WHERE usage.day = date('now', 'localtime', '-' || n || ' days')), 0) AS tokensOut
+      FROM back ORDER BY day`).all(count) as unknown as DayTotals[];
   }
 
   close(): void {

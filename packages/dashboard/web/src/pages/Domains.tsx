@@ -1,12 +1,27 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { DnsApplied, DnsChange, DnsFields, DnsRecord } from "../../../shared/types.ts";
 import { call, type Output } from "../api.ts";
-import { Ago, Button, Dialog, Empty, Lamp, Link, Page, TextField, Waiting } from "../parts.tsx";
+import { Icon, type IconName } from "../icons.tsx";
+import { Ago, Button, Dialog, Lamp, Link, Page, TextField, Waiting } from "../parts.tsx";
 import { attempt, messageOf, useQuery } from "../state.ts";
 
 const TYPES = ["A", "AAAA", "CNAME", "TXT", "MX", "NS"] as const;
 const CAN_PROXY = ["A", "AAAA", "CNAME"];
 const TTLS: [number, string][] = [[1, "Automatic"], [60, "1 minute"], [300, "5 minutes"], [3600, "1 hour"], [86_400, "1 day"]];
+
+/** What a page shows before its service is connected. Deploys uses it too. */
+export function ConnectIntro({ icon, title, service, children }: { icon: IconName; title: string; service: string; children: string }) {
+  return (
+    <div className="page">
+      <div className="connect-intro">
+        <span className="connect-icon"><Icon name={icon} /></span>
+        <h1>{title}</h1>
+        <p>{children}</p>
+        <Link to="/connections" className="button solid">Connect {service}</Link>
+      </div>
+    </div>
+  );
+}
 
 export function Domains({ zoneId }: { zoneId: string | undefined }) {
   const services = useQuery("services", {}, "connections");
@@ -14,23 +29,21 @@ export function Domains({ zoneId }: { zoneId: string | undefined }) {
   const zones = useQuery(connected ? "zones" : null, {}, "dns");
   if (!services.data) return <Page title="Domains"><Waiting {...services} what="domains" /></Page>;
   if (!connected) {
-    return (
-      <Page title="Domains">
-        <Empty title="Connect Cloudflare to see your domains">
-          <p>You can then search, add and edit DNS records here. Edits collect as a draft, and nothing goes live until you've reviewed it.</p>
-          <Link to="/connections" className="button solid">Connect Cloudflare</Link>
-        </Empty>
-      </Page>
-    );
+    return <ConnectIntro icon="globe" title="Your domains, all in one place" service="Cloudflare">Search, add and edit DNS records as a draft, and nothing goes live until you've reviewed it.</ConnectIntro>;
   }
   const zone = zones.data?.find(({ id }) => id === zoneId) ?? (zones.data?.length === 1 ? zones.data[0] : undefined);
   if (zone) return <Zone key={zone.id} zone={zone} more={(zones.data?.length ?? 0) > 1} />;
   return (
     <Page title="Domains" lead="Your domains on Cloudflare.">
       <Waiting {...zones} loading={zones.loading && !zones.data} what="domains" />
-      <ul className="rows">{zones.data?.map(({ id, name, status, account, draft }) => (
-        <li key={id}><Link to={`/domains/${id}`} className="row"><Lamp tone={status === "active" ? "good" : "ask"} /><b>{name}</b><span>{status === "active" ? "Active" : `Status: ${status}`}</span><span>{account}</span>{draft > 0 && <span>{draft} drafted</span>}</Link></li>
-      ))}</ul>
+      {zones.data?.length === 0 && <p className="quiet-text">There are no domains on this account yet.</p>}
+      {zones.data && zones.data.length > 0 && <ul className="zone-cards">{zones.data.map(({ id, name, status, account, draft }) => (
+        <li key={id}><Link to={`/domains/${id}`} className="card zone-card">
+          <b>{name}</b>
+          <span className="zone-state"><Lamp tone={status === "active" ? "good" : "ask"} />{status === "active" ? "Active" : `Status: ${status}`}</span>
+          <span className="zone-foot"><span>{account}</span>{draft > 0 && <span className="zone-draft">{draft} {draft === 1 ? "change" : "changes"} drafted</span>}</span>
+        </Link></li>
+      ))}</ul>}
       <Apps />
     </Page>
   );
@@ -41,7 +54,7 @@ function Apps() {
   if (!apps.data || apps.data.length === 0) return apps.error ? <p className="quiet-text">Workers and Pages aren't shown. The token needs read access to them.</p> : null;
   return (
     <section><h2>Workers and Pages</h2><ul className="rows">{apps.data.map(({ name, kind, url, updatedAt }) => (
-      <li key={`${kind}-${name}`} className="row"><Lamp tone="good" /><b>{name}</b><span>{kind}</span><span>{url && <a href={`https://${url}`} target="_blank" rel="noopener noreferrer">{url}</a>}</span>{updatedAt && <Ago time={updatedAt} />}</li>
+      <li key={`${kind}-${name}`} className="row app-row"><b>{name}</b><span><span className="capsule">{kind}</span></span><span>{url && <a href={`https://${url}`} target="_blank" rel="noopener noreferrer">{url}</a>}</span>{updatedAt && <Ago time={updatedAt} />}</li>
     ))}</ul></section>
   );
 }
@@ -62,28 +75,31 @@ function Zone({ zone, more }: { zone: ZoneInfo; more: boolean }) {
   return (
     <div className="page zone">
       <header className="page-head">
-        <div>{more && <Link to="/domains" className="back">All domains</Link>}<h1>{zone.name}</h1></div>
+        <div>{more && <Link to="/domains" className="back">All domains</Link>}<h1>{zone.name}</h1>{zone.account && <p>{zone.account}</p>}</div>
         <div className="actions"><Button onClick={query.reload} busy={query.loading && !!query.data}>Refresh</Button><Button kind="solid" onClick={() => setForm("new")}>Add record</Button></div>
       </header>
       <div className="filter">
         <input type="search" aria-label="Search records" placeholder="Search records" value={search} onChange={(event) => setSearch(event.target.value)} />
         <label className="select"><span className="unseen">Type</span><select value={type} onChange={(event) => setType(event.target.value)}><option value="">All types</option>{[...new Set(records.map((record) => record.type))].sort().map((one) => <option key={one}>{one}</option>)}</select></label>
+        {query.data && <p className="tally" role="status">{shown.length === records.length ? `${records.length} ${records.length === 1 ? "record" : "records"}` : `${shown.length} of ${records.length} records`}</p>}
       </div>
       <Waiting {...query} loading={query.loading && !query.data} what="records" />
       {query.data && (
-        <div className="table" tabIndex={0} role="region" aria-label="DNS records">
-          <table>
-            <thead><tr><th scope="col">Type</th><th scope="col">Name</th><th scope="col">Content</th><th scope="col">Proxy</th><th scope="col">TTL</th><th scope="col"><span className="unseen">Actions</span></th></tr></thead>
-            <tbody>{shown.map((record) => {
+        <div className="records">
+          {/* Narrow screens lay the rows out as blocks, which can make a browser forget this is a table. The roles keep it one. */}
+          <table role="table" aria-label="DNS records">
+            <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Type</th><th role="columnheader" scope="col">Name</th><th role="columnheader" scope="col">Content</th><th role="columnheader" scope="col">Proxy</th><th role="columnheader" scope="col">TTL</th><th role="columnheader" scope="col"><span className="unseen">Actions</span></th></tr></thead>
+            <tbody role="rowgroup">{shown.map((record) => {
               const change = drafted.get(record.id);
               return (
-                <tr key={record.id} className={change ?? ""}>
-                  <td><b>{record.type}</b></td><td className="name">{record.name}</td>
-                  <td className="content">{record.priority !== undefined && `${record.priority} `}{record.content}{record.comment && <small>{record.comment}</small>}</td>
-                  <td>{record.proxied ? "Proxied" : record.proxiable ? "DNS only" : ""}</td><td>{ttlName(record.ttl)}</td>
-                  <td><div className="actions">{change ? <span className="drafted">{change === "delete" ? "Delete drafted" : "Edit drafted"}</span> : <>
+                <tr role="row" key={record.id} className={change ?? ""}>
+                  <td role="cell" className="type"><span className="capsule">{record.type}</span></td>
+                  <td role="cell" className="name"><Name name={record.name} zone={zone.name} /></td>
+                  <td role="cell" className="content"><Clamped text={`${record.priority === undefined ? "" : `${record.priority} `}${record.content}`} of={`${record.type} ${record.name}`} />{record.comment && <small>{record.comment}</small>}</td>
+                  <td role="cell" className="fact">{record.proxied ? "Proxied" : record.proxiable ? "DNS only" : ""}</td><td role="cell" className="fact">{ttlName(record.ttl)}</td>
+                  <td role="cell" className="does"><div className="actions">{change ? <span className="drafted">{change === "delete" ? "Delete drafted" : "Edit drafted"}</span> : <>
                     {(TYPES as readonly string[]).includes(record.type) && <Button kind="quiet" aria-label={`Edit ${record.type} ${record.name}`} onClick={() => setForm(record)}>Edit</Button>}
-                    <Button kind="quiet" aria-label={`Delete ${record.type} ${record.name}`} onClick={() => remove(record)}>Delete</Button></>}</div></td>
+                    <Button className="button quiet remove" aria-label={`Delete ${record.type} ${record.name}`} onClick={() => remove(record)}>Delete</Button></>}</div></td>
                 </tr>
               );
             })}</tbody>
@@ -93,11 +109,40 @@ function Zone({ zone, more }: { zone: ZoneInfo; more: boolean }) {
       )}
       <Past applied={applied} onUndo={() => setReviewing(true)} />
       {draft.length > 0 && (
-        <div className="draft-bar" role="status"><p><b>{draft.length} {draft.length === 1 ? "change" : "changes"} drafted.</b> Nothing is live yet.</p><div className="actions"><Button kind="quiet" onClick={() => attempt(() => call("discardDns", { zoneId: zone.id }), "Discarded the draft")}>Discard all</Button><Button kind="solid" onClick={() => setReviewing(true)}>Review changes</Button></div></div>
+        <div className="draft-dock"><div className="draft-bar" role="status">
+          <p><b>{draft.length} {draft.length === 1 ? "change" : "changes"} drafted.</b> Nothing is live yet.</p>
+          <div className="actions"><Button kind="quiet" onClick={() => attempt(() => call("discardDns", { zoneId: zone.id }), "Discarded the draft")}>Discard all</Button><Button kind="solid" onClick={() => setReviewing(true)}>Review changes</Button></div>
+        </div></div>
       )}
       {form && <RecordForm zone={zone} record={form === "new" ? null : form} onClose={() => setForm(null)} />}
       {reviewing && draft.length > 0 && <Review zone={zone} draft={draft} onClose={() => setReviewing(false)} />}
     </div>
+  );
+}
+
+/** The part that tells records apart stands out. The domain they share doesn't. */
+function Name({ name, zone }: { name: string; zone: string }) {
+  if (!name.endsWith(`.${zone}`)) return name;
+  return <>{name.slice(0, -zone.length - 1)}<span>.{zone}</span></>;
+}
+
+/** Two lines of a long value such as a DKIM key, with a way to see the rest. */
+function Clamped({ text, of }: { text: string; of: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [all, setAll] = useState(false);
+  const [long, setLong] = useState(false);
+  useEffect(() => {
+    const value = ref.current;
+    if (!value || all) return;
+    const watch = new ResizeObserver(() => setLong(value.scrollHeight > value.clientHeight + 1));
+    watch.observe(value);
+    return () => watch.disconnect();
+  }, [all, text]);
+  return (
+    <>
+      <div ref={ref} className={all ? "" : "clamped"}>{text}</div>
+      {long && <button type="button" className="text-button" aria-expanded={all} aria-label={`${all ? "Show less" : "Show all"} of ${of}`} onClick={() => setAll(!all)}>{all ? "Show less" : "Show all"}</button>}
+    </>
   );
 }
 
@@ -146,17 +191,47 @@ function RecordForm({ zone, record, onClose }: { zone: ZoneInfo; record: DnsReco
   );
 }
 
-const line = ({ type, name, content, ttl, proxied, priority }: DnsFields) =>
-  `${type}  ${name}  ${priority === undefined ? "" : `${priority} `}${content}  ${ttlName(ttl)}${CAN_PROXY.includes(type) ? proxied ? "  Proxied" : "  DNS only" : ""}`;
+/** Everything about a record that a change can touch, in the order it's read. */
+const factsOf = ({ type, name, content, ttl, proxied, priority, comment }: DnsFields): [string, string][] => [
+  ["type", type], ["name", name], ["content", `${priority === undefined ? "" : `${priority} `}${content}`], ["fact", ttlName(ttl)],
+  ["fact", CAN_PROXY.includes(type) ? (proxied ? "Proxied" : "DNS only") : ""], ["fact", comment ? `Comment: ${comment}` : ""],
+];
 
-function ChangeView({ change }: { change: DnsChange }) {
+/** Marks the part of a value that isn't in the other one, so two changed letters in a long key can be seen. */
+function Marked({ kind, text, other }: { kind: string; text: string; other: string }) {
+  if (text === other) return text;
+  if (kind === "fact" || kind === "type") return <mark>{text}</mark>;
+  let start = 0;
+  while (start < text.length && text[start] === other[start]) start += 1;
+  let end = 0;
+  while (end < Math.min(text.length, other.length) - start && text.at(-1 - end) === other.at(-1 - end)) end += 1;
+  const middle = text.slice(start, text.length - end);
+  return <>{text.slice(0, start)}{middle && <mark>{middle}</mark>}{text.slice(text.length - end)}</>;
+}
+
+function ChangeLine({ sign, fields, other }: { sign: "-" | "+"; fields: DnsFields; other?: DnsFields }) {
+  const others = other && factsOf(other);
   return (
-    <div className="code diff"><pre>
-      {change.kind !== "add" && <span className="removed">-{line(change.before)}{"\n"}</span>}
-      {change.kind !== "delete" && <span className="added">+{line(change.after)}</span>}
-    </pre></div>
+    <div className={sign === "-" ? "removed" : "added"}>
+      <span className="sign" aria-hidden="true">{sign}</span>
+      <p><span className="when">{sign === "-" ? "Before" : "After"}</span>{factsOf(fields).map(([kind, text], i) => text && (
+        <span key={i} className={kind}>{others ? <Marked kind={kind} text={text} other={others[i]?.[1] ?? ""} /> : text} </span>
+      ))}</p>
+    </div>
   );
 }
+
+/** The record before and after. What differs between the two is marked. */
+function ChangeView({ change }: { change: DnsChange }) {
+  return (
+    <div className="change">
+      {change.kind !== "add" && <ChangeLine sign="-" fields={change.before} {...(change.kind === "edit" && { other: change.after })} />}
+      {change.kind !== "delete" && <ChangeLine sign="+" fields={change.after} {...(change.kind === "edit" && { other: change.before })} />}
+    </div>
+  );
+}
+
+const Warning = () => <svg className="warning" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 22 20.5H2z" /><path d="M12 10v4.5M12 17.4v.1" /></svg>;
 
 function Review({ zone, draft, onClose }: { zone: ZoneInfo; draft: DnsChange[]; onClose(): void }) {
   const [error, setError] = useState<string | null>(null);
@@ -164,6 +239,7 @@ function Review({ zone, draft, onClose }: { zone: ZoneInfo; draft: DnsChange[]; 
   const [seen, setSeen] = useState(draft);
   const extra = draft.filter(({ id }) => !seen.some((change) => change.id === id)).length;
   const still = seen.filter(({ id }) => draft.some((change) => change.id === id));
+  const risky = still.filter(({ risks }) => risks.length > 0).length;
   const apply = async () => {
     setError(null);
     try {
@@ -173,16 +249,18 @@ function Review({ zone, draft, onClose }: { zone: ZoneInfo; draft: DnsChange[]; 
       setError(messageOf(problem));
     }
   };
+  const drop = (changeId: string) => attempt(() => call("discardDns", { zoneId: zone.id, changeId })).then((ok) => { if (ok && draft.length === 1) onClose(); });
   return (
     <Dialog title={`Review changes to ${zone.name}`} onClose={onClose} wide>
+      {risky > 0 && <p className="risk-count"><Warning />{risky === 1 ? "1 change has a warning." : `${risky} changes have warnings.`} Read {risky === 1 ? "it" : "them"} before you apply.</p>}
       <ul className="review">{still.map((change) => (
         <li key={change.id}>
-          <header><b>{{ add: "Add", edit: "Change", delete: "Delete" }[change.kind]}</b>{change.by && <span>Drafted by {change.by}</span>}<Button kind="quiet" onClick={() => attempt(() => call("discardDns", { zoneId: zone.id, changeId: change.id }))}>Remove from draft</Button></header>
+          <header><b>{{ add: "Add", edit: "Change", delete: "Delete" }[change.kind]}</b>{change.by && <span>Drafted by {change.by}</span>}<Button kind="quiet" onClick={() => drop(change.id)}>Remove from draft</Button></header>
           <ChangeView change={change} />
-          {change.risks.map((risk) => <p key={risk} className="risk"><Lamp tone="ask" />{risk}</p>)}
+          {change.risks.map((risk) => <p key={risk} className="risk"><Warning /><span><b>Warning.</b> {risk}</span></p>)}
         </li>
       ))}</ul>
-      {extra > 0 && <p className="hint">{extra} more {extra === 1 ? "change was" : "changes were"} drafted while you were reading. <button type="button" className="text-button" onClick={() => setSeen(draft)}>Show them</button></p>}
+      <div role="status" className="arrived">{extra > 0 && <p>{extra} more {extra === 1 ? "change was" : "changes were"} drafted while you were reading. <button type="button" className="text-button" onClick={() => setSeen(draft)}>Show {extra === 1 ? "it" : "them"}</button></p>}</div>
       <p className="quiet-text">Cloudflare saves all of these or none. Old answers can linger around the internet for a while, and undo drafts the reverse change.</p>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="actions"><Button kind="solid" onClick={apply} disabled={still.length === 0}>Apply {still.length} {still.length === 1 ? "change" : "changes"}</Button><Button onClick={onClose}>Keep as draft</Button></div>
@@ -197,7 +275,7 @@ function Past({ applied, onUndo }: { applied: DnsApplied[]; onUndo(): void }) {
     if (missing.length > 0) throw new Error(`These are already gone, so they're left out: ${missing.join(", ")}.`);
   }).then((ok) => { if (ok) onUndo(); });
   return (
-    <section><h2>Applied here</h2><ul className="rows">{applied.map(({ id, at, changes }) => (
+    <section className="past"><h2>Applied here</h2><ul className="rows">{applied.map(({ id, at, changes }) => (
       <li key={id}><details className="entry"><summary><b>{changes.length} {changes.length === 1 ? "change" : "changes"}</b><Ago time={at} /></summary>{changes.map((change) => <ChangeView key={change.id} change={change} />)}<Button onClick={() => undo(id)}>Draft the reverse</Button></details></li>
     ))}</ul></section>
   );

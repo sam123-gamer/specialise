@@ -1,46 +1,181 @@
-import { useState, type ReactNode } from "react";
-import type { Chat } from "../../../shared/types.ts";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type { Activity, Chat, DayTotals } from "../../../shared/types.ts";
 import { call } from "../api.ts";
 import { ApprovalCard } from "../approvals.tsx";
-import { Ago, Button, chatStatus, Dialog, Empty, folderName, Lamp, Link, Page, tokens } from "../parts.tsx";
+import { Card, Stat } from "../cards.tsx";
+import { DayChart } from "../charts.tsx";
+import { Icon, type IconName } from "../icons.tsx";
+import { Ago, Button, chatStatus, Dialog, Empty, folderName, Lamp, Link, Page, tokens, Waiting } from "../parts.tsx";
 import { ModelPicker, ProjectForm } from "../pickers.tsx";
 import { attempt, go, useApp, useQuery } from "../state.ts";
 
 export function Control() {
-  const { chats, approvals, projects } = useApp();
+  const { chats, approvals } = useApp();
   const active = chats.filter(({ status }) => status === "running");
-  const earlier = chats.filter(({ status }) => status !== "running").slice(0, 12);
+  const [first] = approvals;
   return (
     <div className="page control">
-      <NewTask />
-      {approvals.length > 0 && (
-        <section>
-          <h2>Needs you</h2>
-          <div className="stack">{approvals.map((approval) => <ApprovalCard key={approval.id} approval={approval} from={chats.find(({ id }) => id === approval.chatId)?.title ?? ""} />)}</div>
+      <header className="page-head"><div><h1>Dashboard</h1><p>What your agents are doing, and what they've done.</p></div></header>
+      {first && (
+        <section className="waiting">
+          <header className="section-head"><h2>Needs you</h2>{approvals.length > 1 && <Link to="/needs-you">See {approvals.length - 1} more</Link>}</header>
+          <ApprovalCard key={first.id} approval={first} from={chats.find(({ id }) => id === first.chatId)?.title ?? ""} />
         </section>
       )}
-      <section>
-        <header className="section-head"><h2>On the job</h2>{active.length > 1 && <Button kind="danger" onClick={() => attempt(() => call("stopAll"), "Stopped every agent")}>Stop all</Button>}</header>
-        {active.length === 0 ? <p className="quiet-text">No agents are working.</p> : <ul className="board">{active.map((chat) => <Job key={chat.id} chat={chat} />)}</ul>}
-      </section>
-      {projects.length > 0 && <Connected />}
-      {earlier.length > 0 && (
+      <Numbers><NewTask /></Numbers>
+      {active.length > 0 && (
         <section>
-          <h2>Earlier</h2>
-          <ul className="rows">
-            {earlier.map((chat) => {
-              const { tone, text } = chatStatus(chat);
+          <header className="section-head"><h2>On the job</h2>{active.length > 1 && <Button kind="danger" onClick={() => attempt(() => call("stopAll"), "Stopped every agent")}>Stop all</Button>}</header>
+          <ul className="rows board">{active.map((chat) => <Job key={chat.id} chat={chat} />)}</ul>
+        </section>
+      )}
+      <div className="lower">
+        <Projects />
+        <Timeline />
+      </div>
+      <Connected />
+    </div>
+  );
+}
+
+/** Asks again when a task starts or ends, and every minute, since tokens are spent and days end in between. */
+function useFresh(reload: () => unknown): void {
+  const { chats, approvals } = useApp();
+  const moment = [...chats.map(({ id, status }) => id + status), ...approvals.map(({ id }) => id)].join();
+  const seen = useRef(moment);
+  useEffect(() => {
+    if (seen.current === moment) return;
+    seen.current = moment;
+    void reload();
+  }, [moment, reload]);
+  useEffect(() => {
+    const look = () => { if (!document.hidden) void reload(); };
+    const timer = setInterval(look, 60_000);
+    document.addEventListener("visibilitychange", look);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", look);
+    };
+  }, [reload]);
+}
+
+const total = (days: DayTotals[], of: (day: DayTotals) => number) => days.reduce((sum, day) => sum + of(day), 0);
+const used = ({ tokensIn, tokensOut }: DayTotals) => tokensIn + tokensOut;
+
+/** How two numbers compare, in words. */
+function compare(now: number, before: number, than: string, show: (n: number) => string = String): string {
+  if (before === 0) return now === 0 ? "None so far" : `Nothing ${than}`;
+  if (now === before) return `The same as ${than}`;
+  return `${show(Math.abs(now - before))} ${now > before ? "more" : "fewer"} than ${than}`;
+}
+
+/** Four numbers and three charts, from the totals kept for each day. */
+/** The number cards and charts. What's inside goes between them. */
+function Numbers({ children }: { children: ReactNode }) {
+  const { chats, approvals } = useApp();
+  const days = useQuery("days", { count: 28 });
+  useFresh(days.reload);
+  const { data } = days;
+  const loadedAt = useMemo(() => (data ? Date.now() : 0), [data]);
+
+  const working = chats.filter(({ status }) => status === "running").length;
+  const waiting = new Set(approvals.map(({ chatId }) => chatId)).size;
+  const today = data?.at(-1), yesterday = data?.at(-2);
+  const finished = (from: number, to?: number) => total(data?.slice(from, to) ?? [], (day) => day.finished);
+  const unknown = days.error ? "Couldn't load this" : "Loading";
+  const chart = (title: string, count: number, of: (day: DayTotals) => number, verb: string, kind: "bars" | "line", unit: readonly [string, string], show: (n: number) => string = String) => {
+    const part = data?.slice(-count) ?? [];
+    const sum = total(part, of);
+    return (
+      <Card title={title} sub={sum > 0 ? `${show(sum)} ${verb} in the last ${count} days` : `The last ${count} days`}
+        foot={data ? <><Icon name="clock" /><span>Updated <Ago time={loadedAt} /></span></> : unknown}>
+        {data ? <DayChart kind={kind} name={title} unit={unit} points={part.map((day) => ({ day: day.day, value: of(day) }))} empty="Nothing yet. This fills in as agents work." /> : <div className="chart" />}
+      </Card>
+    );
+  };
+  return (
+    <>
+      {days.error && <Waiting loading={false} error={days.error} reload={days.reload} what="numbers" />}
+      <div className="stats">
+        <Stat label="Agents working now" icon="agent" value={String(working)} note={waiting > 0 ? <Link to="/needs-you">{waiting} waiting for you</Link> : working > 0 ? "None waiting for you" : "All quiet"} />
+        <Stat label="Tasks today" icon="bolt" value={today ? String(today.runs) : "\u00a0"} note={today ? compare(today.runs, yesterday?.runs ?? 0, "yesterday") : unknown} />
+        <Stat label="Tokens today" icon="stack" value={today ? tokens(used(today)) : "\u00a0"} note={today ? compare(used(today), yesterday ? used(yesterday) : 0, "yesterday", tokens) : unknown} />
+        <Stat label="Finished in 7 days" icon="check" value={data ? String(finished(-7)) : "\u00a0"} note={data ? compare(finished(-7), finished(-14, -7), "the 7 days before") : unknown} />
+      </div>
+      {children}
+      <div className="charts">
+        {chart("Tasks", 7, ({ runs }) => runs, "ended", "bars", ["task", "tasks"])}
+        {chart("Tokens", 14, used, "used", "line", ["token", "tokens"], tokens)}
+        {chart("Finished tasks", 28, (day) => day.finished, "finished", "line", ["finished", "finished"])}
+      </div>
+    </>
+  );
+}
+
+const SHOWN = 6;
+
+/** Every folder with work in it, the latest first. A row opens its latest chat. */
+function Projects() {
+  const { projects, chats } = useApp();
+  const [all, setAll] = useState(false);
+  const folders = new Map<string, Chat[]>(projects.map(({ path }) => [path, []]));
+  for (const chat of chats) folders.set(chat.folder, [...(folders.get(chat.folder) ?? []), chat]);
+  const rows = [...folders].map(([path, own]) => ({
+    path, name: projects.find((project) => project.path === path)?.name ?? folderName(path), count: own.length,
+    spent: own.reduce((sum, { tokensIn, tokensOut }) => sum + tokensIn + tokensOut, 0),
+    latest: own.reduce<Chat | undefined>((best, chat) => (best && best.updatedAt >= chat.updatedAt ? best : chat), undefined),
+  })).sort((a, b) => (b.latest?.updatedAt ?? "").localeCompare(a.latest?.updatedAt ?? ""));
+  return (
+    <Card title="Projects" className="projects" sub={rows.length === 0 ? "None yet" : `${rows.length} ${rows.length === 1 ? "folder" : "folders"}, ${chats.length} ${chats.length === 1 ? "chat" : "chats"}`}
+      action={rows.length > SHOWN && <button type="button" className="text-button" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${rows.length}`}</button>}>
+      {rows.length === 0 ? <p className="quiet-text">Open a folder in the box above, and its work shows up here.</p> : (
+        <table>
+          <thead><tr><th scope="col">Project</th><th scope="col">Latest task</th><th scope="col" className="number">Chats</th><th scope="col" className="number">Tokens</th><th scope="col" className="when">Last active</th></tr></thead>
+          <tbody>
+            {(all ? rows : rows.slice(0, SHOWN)).map(({ path, name, count, spent, latest }) => {
+              const status = latest && chatStatus(latest);
               return (
-                <li key={chat.id}><Link to={`/chats/${chat.id}`} className="row">
-                  <Lamp tone={tone} /><b>{chat.title}</b><span>{text}</span><span>{folderName(chat.folder)}</span>
-                  <span className="number">{tokens(chat.tokensIn + chat.tokensOut)} tokens</span><Ago time={chat.updatedAt} />
-                </Link></li>
+                <tr key={path} className={latest ? "opens" : ""} onClick={(event) => { if (latest && !(event.target as Element).closest("a")) go(`/chats/${latest.id}`); }}>
+                  <th scope="row" title={path}>{name}</th>
+                  <td className="latest">{latest && status ? <><Link to={`/chats/${latest.id}`}>{latest.title}</Link><small><Lamp tone={status.tone} />{status.text}</small></> : <small>No chats yet</small>}</td>
+                  <td className="number">{count}<span className="unit"> {count === 1 ? "chat" : "chats"}</span></td>
+                  <td className="number">{tokens(spent)}<span className="unit"> tokens</span></td>
+                  <td className="when">{latest && <Ago time={latest.updatedAt} />}</td>
+                </tr>
               );
             })}
-          </ul>
-        </section>
+          </tbody>
+        </table>
       )}
-    </div>
+    </Card>
+  );
+}
+
+const KINDS: Record<string, [IconName, string]> = {
+  task: ["chat", "Task"], approval: ["check", "Answer"], failure: ["close", "Failure"], dns: ["globe", "DNS"], deploy: ["deploy", "Deploy"],
+  connector: ["plug", "Connector"], provider: ["stack", "Model"], service: ["plug", "Service"], rules: ["shield", "Rules"],
+};
+
+/** The latest things that happened. */
+function Timeline() {
+  const { chats } = useApp();
+  const history = useQuery("history", { query: "", limit: 8 });
+  useFresh(history.reload);
+  const entry = ({ at, kind, title, chatId }: Activity, i: number) => {
+    const [icon, word] = KINDS[kind] ?? ["clock", kind];
+    return (
+      <li key={`${at}-${i}`} className={kind === "failure" ? "bad" : ""}>
+        <Icon name={icon} />
+        <div>{chats.some(({ id }) => id === chatId) ? <Link to={`/chats/${chatId}`}>{title}</Link> : <span>{title}</span>}<small>{word}, <Ago time={at} /></small></div>
+      </li>
+    );
+  };
+  return (
+    <Card title="Activity" className="lately" sub="What happened lately" action={<Link to="/history">History</Link>}>
+      <Waiting {...history} loading={history.loading && !history.data} what="activity" />
+      {history.data?.length === 0 && <p className="quiet-text">Nothing has happened yet.</p>}
+      {history.data && history.data.length > 0 && <ol>{history.data.map(entry)}</ol>}
+    </Card>
   );
 }
 
@@ -93,9 +228,9 @@ function NewTask() {
     go(`/chats/${chat.id}`);
   });
   return (
-    <section className="new-task">
-      <h1><label htmlFor="task">What needs doing?</label></h1>
-      <textarea id="task" rows={3} value={text} placeholder="Add a pricing page, and test it on a phone screen"
+    <section className="card new-task">
+      <h2><label htmlFor="task">What needs doing?</label></h2>
+      <textarea id="task" rows={2} value={text} placeholder="Add a pricing page, and test it on a phone screen"
         onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && text.trim() && !missing) { event.preventDefault(); void start(); } }} />
       <div className="task-options">
@@ -121,7 +256,7 @@ function Select({ label, value, onChange, children }: { label: string; value: st
   return <label className="select"><span className="unseen">{label}</span><select value={value} onChange={(event) => onChange(event.target.value)}>{children}</select></label>;
 }
 
-/** What's plugged in, in one line each. */
+/** What's plugged in, in a few words each. */
 function Connected() {
   const providers = useQuery("providers", {}, "connections");
   const services = useQuery("services", {}, "connections");
@@ -130,14 +265,14 @@ function Connected() {
   const models = providers.data?.filter(({ connected }) => connected).map(({ name }) => name) ?? [];
   const broken = connectors.data?.filter(({ state }) => state === "failed" || state === "sign-in") ?? [];
   const line = (label: string, names: string[], none: string, bad = false) => (
-    <li><Link to="/connections" className="row"><Lamp tone={bad ? "bad" : names.length > 0 ? "good" : "off"} /><b>{label}</b><span>{names.length > 0 ? names.join(", ") : none}</span></Link></li>
+    <li><Link to="/connections"><Lamp tone={bad ? "bad" : names.length > 0 ? "good" : "off"} /><span><b>{label}</b><small>{names.length > 0 ? names.join(", ") : none}</small></span></Link></li>
   );
   if (!providers.data || !services.data || !connectors.data || !agents.data) return null;
   const shipped = services.data.filter(({ connected }) => connected);
   return (
     <section>
       <h2>Connected</h2>
-      <ul className="rows connected">
+      <ul className="rows plugged">
         {line("Models", models, "None yet. Ollama and Kilo Gateway are free.")}
         {line("Agents", ["SPECIALISE", ...agents.data.filter(({ installed, signedIn }) => installed && signedIn !== false).map(({ name }) => name)], "")}
         {line("Shipping", shipped.map(({ id }) => (id === "vercel" ? "Vercel" : "Cloudflare")), "Connect Vercel to deploy and Cloudflare to edit DNS.", shipped.some(({ problem }) => problem))}
@@ -155,7 +290,7 @@ export function NeedsYou() {
         ? <Empty title="Nothing is waiting"><p>When an agent wants to change a file, run a command or deploy, it asks here first.</p></Empty>
         : <div className="stack">{approvals.map((approval) => {
             const chat = chats.find(({ id }) => id === approval.chatId);
-            return <div key={approval.id}><ApprovalCard approval={approval} from={chat?.title ?? ""} />{chat && <Link to={`/chats/${chat.id}`} className="below">Open the chat</Link>}</div>;
+            return <div key={approval.id} className="question"><ApprovalCard approval={approval} from={chat?.title ?? ""} />{chat && <Link to={`/chats/${chat.id}`} className="below">Open the chat</Link>}</div>;
           })}</div>}
     </Page>
   );

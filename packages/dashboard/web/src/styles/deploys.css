@@ -1,0 +1,41 @@
+/* Deploys */
+.project-top{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:24px}
+.project-top>span:first-child{min-width:0}
+.project-top b{display:block;font-size:21px;line-height:1.19;letter-spacing:-.016em;overflow-wrap:anywhere}
+.project-live{display:flex;align-items:baseline;gap:8px;margin-top:6px;color:var(--soft)}
+.project-live>span{min-width:0;overflow-wrap:anywhere}
+.project-foot{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:auto;padding-top:12px;border-top:1px solid var(--line);color:var(--soft);font-size:13px}
+.project-foot .icon{width:15px;height:15px}
+.project-foot .capsule{margin-left:auto}
+
+/* Deployments share one set of columns, so every row lines up however long its words are. */
+.deployments{container-type:inline-size}
+.deployments>.rows{display:grid;grid-template-columns:auto minmax(150px,1.5fr) minmax(120px,1fr) auto auto auto;column-gap:16px}
+.deployment{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:center;padding:9px 10px 9px 20px;min-height:56px}
+.deployment b{overflow-wrap:anywhere}
+.deploy-state{overflow-wrap:anywhere}
+.deploy-state small{display:block;color:var(--bad)}
+.deployment time{color:var(--soft);white-space:nowrap}
+.deployment .actions{justify-content:flex-end;flex-wrap:nowrap;gap:0}
+@container (max-width:860px){
+  .deployments>.rows{display:block}
+  .deployment{grid-template-columns:10px auto minmax(0,1fr) auto;column-gap:10px;row-gap:5px;padding:14px 16px 8px}
+  .deployment b{grid-column:2/4}
+  .deploy-kind{grid-area:1/4;justify-self:end}
+  .deploy-state{grid-column:2/4;color:var(--soft)}
+  .deployment time{grid-area:2/4;text-align:right}
+  .deployment .actions{grid-column:2/-1;justify-content:flex-start;flex-wrap:wrap;margin-left:-10px}
+}
+
+/* One project */
+.set-up{margin:14px 0 0}
+.set-up .inline-form{margin:0}
+.set-up .check{min-height:38px}
+.set-up .checks legend{margin-bottom:6px}
+.rows .button.remove{color:var(--soft)}
+.rows .button.remove:hover:not(:disabled),.rows .button.remove:focus-visible{color:var(--bad)}
+.variable code{flex:0 1 250px;min-width:120px;font-size:13.5px;overflow-wrap:anywhere}
+.result{display:grid;gap:12px;justify-items:start;margin-top:18px;padding:16px 18px;background:var(--tint);border-radius:var(--radius-m)}
+.result p{overflow-wrap:anywhere;min-width:0}
+.result .code{background:var(--card)}
+@media (pointer:coarse){.deployment .button,.row .button.quiet{min-height:44px}}

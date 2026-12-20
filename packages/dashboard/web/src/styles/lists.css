@@ -1,0 +1,64 @@
+/* Rules. The form reads as one sentence. */
+.rule-form{display:flex;flex-wrap:wrap;align-items:center;gap:14px 16px;margin-top:18px}
+.rule-form .field{display:flex;align-items:center;gap:10px}
+.rule-form .field label,.rule-form .word{font-weight:400;font-size:17px;letter-spacing:-.018em;color:var(--soft)}
+.rule-form .choice label{font-size:inherit;color:var(--ink)}
+.rule-form select{width:auto}
+.rule-form .field:has(>input){flex:1 1 260px}
+.rule-form .field>input{font-family:var(--code);font-size:13px;letter-spacing:0;min-width:0}
+.rule{display:grid;grid-template-columns:26px 72px 200px minmax(0,1fr) auto;align-items:center;gap:14px;min-height:54px;padding:9px 20px}
+.rule>span:nth-of-type(2){color:var(--soft)}
+.rule code{overflow-wrap:anywhere}
+.mark-allow,.mark-ask,.mark-deny{display:grid;place-items:center;width:26px;height:26px;border-radius:50%;border:1px solid transparent}
+.rule .icon{width:15px;height:15px;stroke-width:2}
+.mark-allow{background:var(--solid);color:var(--on-solid)}
+.mark-ask{border-color:var(--edge)}
+.mark-deny{background:var(--bad-tint)}
+.mark-deny,.mark-deny+b{color:var(--bad)}
+.no-rules{color:var(--soft);background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:18px 20px}
+.built-in{margin-top:28px}
+.built-in summary{list-style:none;width:fit-content;padding:6px 0;color:var(--link);cursor:pointer}
+.built-in summary::-webkit-details-marker{display:none}
+.built-in summary:hover{text-decoration:underline;text-underline-offset:3px}
+.built-in[open] .closed,.built-in:not([open]) .opened{display:none}
+.built-in .rows{margin-top:10px;background:transparent}
+.built-in .rule{min-height:42px;padding-block:5px;font-size:14px}
+.built-in .rule b{font-weight:400}
+.built-in .mark-allow{background:transparent;border-color:var(--edge);color:var(--ink)}
+
+/* History. One card a day, with a line joining what happened. */
+.search{position:relative;max-width:460px}
+.search>.icon{position:absolute;left:15px;top:12px;color:var(--soft);pointer-events:none}
+.search input{min-height:44px;padding-left:44px!important}
+.search+*{margin-top:24px}
+.page>.day{margin-top:32px}
+.log{padding:10px}
+.log>li{position:relative}
+.log>li:not(:last-child)::before{content:"";position:absolute;left:28px;top:46px;bottom:-10px;width:1px;background:var(--line)}
+.log .event{display:flex;align-items:flex-start;gap:14px;padding:10px 12px;border-radius:var(--radius-m)}
+.log summary.event{cursor:pointer;list-style:none;transition:background-color .15s var(--ease)}
+.log summary.event::-webkit-details-marker{display:none}
+.log summary.event:hover{background:var(--well)}
+.log .dot{position:relative;flex:none;display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--well);color:var(--ink)}
+.log .dot .icon{width:17px;height:17px}
+.log .dot.bad{background:var(--bad-tint);color:var(--bad)}
+.log .what{flex:1;min-width:0;overflow-wrap:anywhere}
+.log .what b,.log .what small{display:block}
+.log .what b{line-height:1.35}
+.log .event time{flex:none;color:var(--soft);font-size:13.5px;font-variant-numeric:tabular-nums}
+.log .more{display:grid;gap:10px;justify-items:start;padding:2px 12px 14px 60px}
+.log .more .code{width:100%}
+
+@media (min-width:801px){.rule-form .field label{text-transform:lowercase}.rule-form .choice label{text-transform:none}}
+@media (max-width:800px){
+  .rule-form{align-items:stretch;flex-direction:column}
+  .rule-form .field,.rule-form .field:has(>input){flex:none;display:grid;grid-template-columns:78px minmax(0,1fr)}
+  .rule-form select{width:100%}
+  .rule-form .choice label{white-space:nowrap}
+  .rule-form .choice span{padding-inline:12px}
+  .rule-form>.button{align-self:flex-start;margin-left:88px}
+  .rule{grid-template-columns:26px minmax(0,1fr) auto;gap:2px 12px;padding:12px 16px}
+  .rule>[class^=mark]{grid-row:1/4}
+  .rule>b,.rule>span:nth-of-type(2),.rule>code{grid-column:2}
+  .rule>.button{grid-area:1/3/4/4}
+}

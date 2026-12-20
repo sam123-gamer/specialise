@@ -1,0 +1,15 @@
+/* Movement. Owned by motion.ts and cursor.ts. */
+
+/* The bar's edge, once the page has scrolled under it */
+.bar::after{content:"";position:absolute;inset:auto 0 0;height:1px;background:var(--line);opacity:0;pointer-events:none;transition:opacity .2s var(--ease)}
+.bar[data-scrolled]::after{opacity:1}
+
+/* The adaptive pointer. It sits in the browser's top layer, so dialogs can't cover it. */
+.pointer{position:fixed;inset:0 auto auto 0;width:0;height:0;margin:0;padding:0;border:0;background:none;overflow:visible;pointer-events:none}
+.pointer i,.pointer b{position:absolute;left:0;top:0;pointer-events:none;will-change:transform}
+.pointer b{border-radius:var(--pill);background:color-mix(in srgb,var(--ink) 46%,transparent);box-shadow:0 0 0 1.5px color-mix(in srgb,var(--card) 80%,transparent)}
+.pointer i{background:color-mix(in srgb,var(--faint) 24%,transparent)}
+.own-pointer,.own-pointer *{cursor:none!important}
+@media (forced-colors:active),(prefers-contrast:more),(pointer:coarse){.pointer{display:none}}
+
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

@@ -11,7 +11,7 @@ export function ModelPicker({ value, onPick, disabled }: { value: Picked; onPick
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" className="picker" disabled={disabled} onClick={() => setOpen(true)}>
+      <button type="button" className="picker" disabled={disabled} title={value.model ?? undefined} onClick={() => setOpen(true)}>
         <span className="unseen">Model: </span>{value.model ?? "Choose a model"}
       </button>
       {open && <Models value={value} onClose={() => setOpen(false)} onPick={(provider, model) => { setOpen(false); onPick(provider, model); }} />}
@@ -75,15 +75,15 @@ export function ProjectForm({ onDone }: { onDone(path: string): void }) {
     }
   };
   return (
-    <form className="inline-form" onSubmit={(event) => { event.preventDefault(); void run(() => call("addProject", { path })); }}>
+    <form className="project-form" onSubmit={(event) => { event.preventDefault(); void run(() => call("addProject", { path })); }}>
       <div className="field">
         <label htmlFor="project-path">Folder</label>
         <input id="project-path" value={path} placeholder="~/Projects/my-app" spellCheck={false} autoComplete="off" onChange={(event) => setPath(event.target.value)} />
         {error && <p className="error" role="alert">{error}</p>}
       </div>
       <div className="actions">
-        <Button type="submit" kind="solid" disabled={path.trim() === ""}>Open folder</Button>
         {navigator.platform.startsWith("Mac") && <Button onClick={() => run(() => call("chooseProject"))}>Choose in Finder</Button>}
+        <Button type="submit" kind="solid" disabled={path.trim() === ""}>Open folder</Button>
       </div>
     </form>
   );

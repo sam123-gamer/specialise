@@ -17,6 +17,7 @@ export function ChatPage({ id }: { id: string }) {
   const { transcript, error } = useTranscript(id);
   const asked = approvals.filter(({ chatId }) => chatId === id);
   const scroller = useRef<HTMLDivElement>(null);
+  const dock = useRef<HTMLElement>(null);
   const following = useRef(true);
   const [side, setSide] = useState(() => innerWidth > 1180);
 
@@ -24,6 +25,16 @@ export function ChatPage({ id }: { id: string }) {
     const box = scroller.current;
     if (box && following.current) box.scrollTop = box.scrollHeight;
   });
+  // The composer, plan and questions change height on their own, which would cover the last lines.
+  const found = chat !== undefined;
+  useEffect(() => {
+    const [box, foot] = [scroller.current, dock.current];
+    if (!box || !foot) return;
+    const watch = new ResizeObserver(() => { if (following.current) box.scrollTop = box.scrollHeight; });
+    watch.observe(foot);
+    watch.observe(box);
+    return () => watch.disconnect();
+  }, [found]);
 
   if (!chat) return <Empty title="This chat is gone"><p>It was deleted, or it belongs to another computer.</p></Empty>;
   const { tone, text } = chatStatus(chat);
@@ -35,7 +46,10 @@ export function ChatPage({ id }: { id: string }) {
   return (
     <div className={`chat ${side ? "with-side" : ""}`}>
       <header className="chat-head">
-        <div><h1>{chat.title}</h1><p><Lamp tone={tone} /><span role="status">{text}</span><span title={chat.folder}>{folderName(chat.folder)}</span><span className="number">{tokens(chat.tokensIn)} in, {tokens(chat.tokensOut)} out</span></p></div>
+        <div>
+          <h1 title={chat.title}>{chat.title}</h1>
+          <p><span className="state"><Lamp tone={tone} /><span role="status">{text}</span></span><span title={chat.folder}>{folderName(chat.folder)}</span><span>{tokens(chat.tokensIn)} in, {tokens(chat.tokensOut)} out</span></p>
+        </div>
         <div className="actions">
           {running && chat.abilities.pause && <Button onClick={() => attempt(() => call(paused ? "resume" : "pause", { id }))}>{paused ? "Carry on" : "Pause"}</Button>}
           {!running && chat.abilities.undo && changed && <Button onClick={() => attempt(() => call("undo", { id }))}>Undo file changes</Button>}
@@ -43,18 +57,22 @@ export function ChatPage({ id }: { id: string }) {
           {!running && <DeleteChat id={id} />}
         </div>
       </header>
-      <div className="conversation" ref={scroller} tabIndex={0} role="region" aria-label="Conversation"
+      <div className="thread" ref={scroller} tabIndex={0} role="region" aria-label="Conversation"
         onScroll={({ currentTarget: box }) => { following.current = box.scrollHeight - box.scrollTop - box.clientHeight < 80; }}>
-        {error && <p className="problem" role="alert">{error}</p>}
-        {transcript?.items.map((item) => <ItemView key={item.key} item={item} version={item.version} chat={chat} />)}
-        {transcript && running && asked.length === 0 && <p className="now"><Lamp tone={tone} /><span>{transcript.thinking ? transcript.thinking.trim().split("\n").at(-1) : text}</span></p>}
+        <div className="conversation">
+          {error && <p className="problem" role="alert">{error}</p>}
+          {transcript?.items.map((item) => <ItemView key={item.key} item={item} version={item.version} chat={chat} />)}
+          {transcript && running && asked.length === 0 && <p className="now"><Lamp tone={tone} /><span>{transcript.thinking ? transcript.thinking.trim().split("\n").at(-1) : text}</span></p>}
+        </div>
+        <footer className="dock" ref={dock}>
+          <div>
+            {asked.map((approval) => <ApprovalCard key={approval.id} approval={approval} from={approval.agent === undefined ? "" : `Sub-agent: ${chat.subAgents.find(({ id: agent }) => agent === approval.agent)?.title ?? ""}`} />)}
+            {transcript && transcript.plan.length > 0 && <Plan transcript={transcript} />}
+            <Composer chat={chat} />
+          </div>
+        </footer>
       </div>
-      <footer className="dock">
-        {transcript && transcript.plan.length > 0 && <Plan transcript={transcript} />}
-        {asked.map((approval) => <ApprovalCard key={approval.id} approval={approval} from={approval.agent === undefined ? "" : `Sub-agent: ${chat.subAgents.find(({ id: agent }) => agent === approval.agent)?.title ?? ""}`} />)}
-        <Composer chat={chat} />
-      </footer>
-      {side && <Side chat={chat} />}
+      {side && <Side chat={chat} asked={asked.length > 0} onClose={() => setSide(false)} />}
     </div>
   );
 }
@@ -70,8 +88,8 @@ function Plan({ transcript: { plan } }: { transcript: Transcript }) {
   const now = plan.find(({ status }) => status === "active");
   return (
     <details className="plan">
-      <summary>Plan, {done} of {plan.length} done{now && <span>{now.text}</span>}</summary>
-      <ol>{plan.map(({ text, status }, i) => <li key={i} className={status}><Lamp tone={status === "done" ? "good" : status === "active" ? "work" : "off"} />{text}<span className="unseen">, {status}</span></li>)}</ol>
+      <summary>Plan, {done} of {plan.length} done{now && <span className="step">{now.text}</span>}</summary>
+      <ol>{plan.map(({ text, status }, i) => <li key={i} className={status}><Lamp tone={status === "done" ? "good" : status === "active" ? "work" : "off"} /><span>{text}<span className="unseen">, {status}</span></span></li>)}</ol>
     </details>
   );
 }
@@ -98,8 +116,9 @@ function ToolView({ item, chat }: { item: Extract<Item, { type: "tool" }>; chat:
   const looking = /^(Find|Search) /.exec(proposal?.action === "read" ? proposal.preview : "")?.[1];
   const verb = looking ?? (proposal ? VERB[proposal.action] : name);
   const target = proposal?.action === "read" ? proposal.preview.replace(/^(Read|Search|Find) /, "") : proposal?.target.split("\n")[0] ?? "";
-  const tone = waiting ? "work" : failed ? "bad" : output === undefined ? "off" : "good";
-  const head = <><Lamp tone={tone} /><span className="verb">{verb}</span><span className="target">{target}</span>{failed && <span className="verb">{output === "The user denied this." ? "Not allowed" : "Failed"}</span>}</>;
+  const denied = output === "The user denied this.";
+  const tone = waiting ? "work" : denied ? "off" : failed ? "bad" : output === undefined ? "off" : "good";
+  const head = <><Lamp tone={tone} /><span className="verb">{verb}</span><span className="target" title={target}>{target}</span>{failed && <span className={denied ? "verb" : "outcome"}>{denied ? "Not allowed" : "Failed"}</span>}</>;
   if (agent) {
     return (
       <details className="tool sub-agent" open={waiting}>
@@ -144,7 +163,7 @@ function Composer({ chat }: { chat: Chat }) {
   };
   return (
     <div className="composer">
-      <textarea rows={2} aria-label="Message" value={text} disabled={blocked}
+      <textarea rows={1} aria-label="Message" value={text} disabled={blocked}
         placeholder={blocked ? "This agent can't take guidance while it works. Stop it first." : running ? "Add guidance. It sees this before its next step." : "What next?"}
         onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (text.trim()) void send(); } }} />
@@ -159,10 +178,11 @@ function Composer({ chat }: { chat: Chat }) {
   );
 }
 
-function Side({ chat }: { chat: Chat }) {
+function Side({ chat, asked, onClose }: { chat: Chat; asked: boolean; onClose(): void }) {
   const [tab, setTab] = useState<"changes" | "files">("changes");
   return (
     <aside className="side" aria-label="Project">
+      {asked && <div className="side-asks"><p>A question is waiting for you</p><Button kind="solid" onClick={onClose}>See it</Button></div>}
       <Choice label="Show" value={tab} options={[["changes", "Changes"], ["files", "Files"]]} onChange={setTab} />
       {tab === "changes" ? <Changes chat={chat} /> : <Files folder={chat.folder} />}
     </aside>
@@ -181,7 +201,7 @@ function Changes({ chat }: { chat: Chat }) {
     <>
       <p className="quiet-text">{changes.length} {changes.length === 1 ? "file differs" : "files differ"} from the last commit on {branch}, including changes you made yourself.</p>
       {changes.map(({ path, state, diff }) => (
-        <details key={path} className="file-change"><summary><span className="target">{path}</span><small>{state}</small></summary>{diff && <Diff text={diff} max={200} />}</details>
+        <details key={path} className="file-change"><summary><span className="target" title={path}><bdi>{path}</bdi></span><small>{state}</small></summary>{diff && <Diff text={diff} max={200} />}</details>
       ))}
     </>
   );

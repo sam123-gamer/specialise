@@ -260,12 +260,14 @@ export class Chats {
         if (!event.usage) return false;
         chat.tokensIn += event.usage.input + event.usage.cacheRead + event.usage.cacheWrite;
         chat.tokensOut += event.usage.output;
+        this.#options.store.addUsage(event.usage.input + event.usage.cacheRead + event.usage.cacheWrite, event.usage.output);
         return true;
       case "run_finished":
         if (event.agent !== undefined) {
           chat.subAgents = chat.subAgents.filter(({ id }) => id !== event.agent);
           return true;
         }
+        this.#options.store.addRun(event.status);
         Object.assign(chat, { status: event.status, state: "idle", doing: event.detail ?? "", subAgents: [] });
         if (event.status === "failed") this.#options.store.log("failure", chat.title, event.detail ?? "", chat.id);
         return true;

@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import type { Deployment } from "../../../shared/types.ts";
 import { call, type Output } from "../api.ts";
+import { Icon } from "../icons.tsx";
 import { Ago, Button, Choice, Dialog, Empty, External, Lamp, Link, Output as Code, Page, TextField, Waiting, type Tone } from "../parts.tsx";
 import { attempt, go, messageOf, useApp, useQuery } from "../state.ts";
+import { ConnectIntro } from "./Domains.tsx";
 
 const STATE: Record<string, [Tone, string]> = {
   READY: ["good", "Ready"], ERROR: ["bad", "Failed"], CANCELED: ["off", "Cancelled"], BLOCKED: ["bad", "Blocked"],
@@ -28,11 +30,7 @@ export function Deploys({ projectId }: { projectId: string | undefined }) {
   useWatch(building(query.data?.deployments), query.reload);
   if (!services.data) return <Page title="Deploys"><Waiting {...services} what="deploys" /></Page>;
   if (!connected) {
-    return (
-      <Page title="Deploys">
-        <Empty title="Connect Vercel to deploy"><p>Put a project online as a private preview, then promote it when it looks right. Agents can ask to deploy, and you approve each one.</p><Link to="/connections" className="button solid">Connect Vercel</Link></Empty>
-      </Page>
-    );
+    return <ConnectIntro icon="deploy" title="Put your project online" service="Vercel">Start with a private preview, promote it when it looks right, and approve every deploy an agent asks for.</ConnectIntro>;
   }
   const project = query.data?.projects.find(({ id }) => id === projectId);
   if (projectId && project) return <Project project={project} />;
@@ -42,11 +40,17 @@ export function Deploys({ projectId }: { projectId: string | undefined }) {
       {teams.length > 0 && <label className="select"><span className="unseen">Account</span><select value={team ?? ""} onChange={(event) => void attempt(() => call("setVercelTeam", { team: event.target.value || null }))}><option value="">Personal account</option>{teams.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}</select></label>}
       <Button kind="solid" onClick={() => setDeploying(true)}>Deploy a project</Button></>}>
       <Waiting {...query} loading={query.loading && !query.data} what="projects" />
-      {query.data && projects.length === 0 && <p className="quiet-text">No projects yet. Your first deploy creates one.</p>}
-      {projects.length > 0 && <ul className="rows">{projects.map(({ id, name, framework, live, updatedAt }) => (
-        <li key={id}><Link to={`/deploys/${id}`} className="row"><Lamp tone={live ? "good" : "off"} /><b>{name}</b><span>{live ? live.replace("https://", "") : "Not live yet"}</span><span>{framework ?? ""}</span><Ago time={updatedAt} /></Link></li>
+      {query.data && projects.length === 0 && <Empty title="No projects yet"><p>Your first deploy creates one.</p></Empty>}
+      {projects.length > 0 && <ul className="project-cards">{projects.map(({ id, name, framework, live, updatedAt }) => (
+        <li key={id}><Link to={`/deploys/${id}`} className="card project-card">
+          <span className="project-top">
+            <span><b>{name}</b><span className="project-live"><Lamp tone={live ? "good" : "off"} /><span>{live ? <><span className="unseen">Live at </span>{live.replace("https://", "")}</> : "Not live yet"}</span></span></span>
+            <span className="tile"><Icon name="deploy" /></span>
+          </span>
+          <span className="project-foot"><Icon name="clock" /><span>Changed <Ago time={updatedAt} /></span>{framework && <span className="capsule">{framework}</span>}</span>
+        </Link></li>
       ))}</ul>}
-      {deployments.length > 0 && <section><h2>Latest</h2><Deployments list={deployments} /></section>}
+      {deployments.length > 0 && <section><h2>Latest deployments</h2><Deployments list={deployments} /></section>}
       {deploying && <DeployForm onClose={() => setDeploying(false)} />}
     </Page>
   );
@@ -58,21 +62,21 @@ function Deployments({ list, projectId }: { list: Deployment[]; projectId?: stri
   const current = list.find(({ production, state }) => production && state === "READY")?.id;
   return (
     <>
-      <ul className="rows">{list.map((deployment) => {
+      <div className="deployments"><ul className="rows">{list.map((deployment) => {
         const [tone, text] = stateOf(deployment);
         const { id, name, url, production, createdAt, canRollBack, state, problem } = deployment;
         return (
-          <li key={id} className="row deployment">
-            <Lamp tone={tone} /><b>{projectId && url ? url.replace("https://", "") : name}</b><span>{text}{problem && <small>{problem}</small>}</span><span>{production ? "Production" : "Preview"}</span><Ago time={createdAt} />
+          <li key={id} className="deployment">
+            <Lamp tone={tone} /><b>{projectId && url ? url.replace("https://", "") : name}</b><span className="deploy-state">{text}{problem && <small>{problem}</small>}</span><span className="deploy-kind"><span className="capsule">{production ? "Production" : "Preview"}</span></span><Ago time={createdAt} />
             <span className="actions">
-              {url && state === "READY" && <External href={url}>Open</External>}
+              {url && state === "READY" && <a className="button quiet" href={url} target="_blank" rel="noopener noreferrer">Open</a>}
               <Button kind="quiet" onClick={() => setLogs(deployment)}>Build log</Button>
               {projectId && state === "READY" && !production && <Button kind="quiet" onClick={() => setMoving({ deployment, back: false })}>Promote</Button>}
               {projectId && state === "READY" && production && canRollBack && id !== current && <Button kind="quiet" onClick={() => setMoving({ deployment, back: true })}>Roll back to this</Button>}
             </span>
           </li>
         );
-      })}</ul>
+      })}</ul></div>
       {logs && <Logs deployment={logs} onClose={() => setLogs(null)} />}
       {moving && projectId && (
         <Dialog title={moving.back ? "Roll back production?" : "Promote to production?"} onClose={() => setMoving(null)}>
@@ -166,20 +170,22 @@ function DomainsOf({ project, domains, reload }: { project: string; domains: Out
   return (
     <section>
       <h2>Domains</h2>
-      <ul className="rows">{domains.map(({ name, verified }) => (
-        <li key={name} className="row"><Lamp tone={verified ? "good" : "ask"} /><b>{name}</b><span>{checks[name] ?? (verified ? "Verified" : "Not verified yet")}</span><span className="actions"><Button kind="quiet" onClick={() => check(name)}>Check</Button></span></li>
-      ))}</ul>
-      <form className="inline-form" onSubmit={(event) => { event.preventDefault(); void add(); }}>
-        <TextField label="Use your own domain" value={domain} onChange={setDomain} placeholder="shop.example.com" hint="If it's on your Cloudflare account, the DNS records are drafted for you to review." />
-        <Button type="submit" kind="solid" disabled={!domain.trim()}>Set up domain</Button>
-      </form>
-      {result && (
-        <div className="result" role="status">
-          {result.ready ? <p>{result.domain} already points to this project.</p>
-            : result.zoneId ? <><p>The DNS records for {result.domain} are drafted. It goes live once you apply them.</p><Link to={`/domains/${result.zoneId}`} className="button solid">Review the DNS changes</Link></>
-            : <><p>Add {result.needed.length === 1 ? "this record" : "these records"} where you manage DNS for {result.domain}:</p><Code text={result.needed.map(({ type, name, content }) => `${type}  ${name}  ${content}`).join("\n")} /></>}
-        </div>
-      )}
+      {domains.length > 0 && <ul className="rows">{domains.map(({ name, verified }) => (
+        <li key={name} className="row"><Lamp tone={verified ? "good" : "ask"} /><b>{name}</b><span>{checks[name] ?? (verified ? "Verified" : "Not verified yet")}</span><span className="actions"><Button kind="quiet" aria-label={`Check ${name}`} onClick={() => check(name)}>Check</Button></span></li>
+      ))}</ul>}
+      <div className="boxed set-up">
+        <form className="inline-form" onSubmit={(event) => { event.preventDefault(); void add(); }}>
+          <TextField label="Use your own domain" value={domain} onChange={setDomain} placeholder="shop.example.com" hint="If it's on your Cloudflare account, the DNS records are drafted for you to review." />
+          <Button type="submit" kind="solid" disabled={!domain.trim()}>Set up domain</Button>
+        </form>
+        {result && (
+          <div className="result" role="status">
+            {result.ready ? <p>{result.domain} already points to this project.</p>
+              : result.zoneId ? <><p>The DNS records for {result.domain} are drafted. It goes live once you apply them.</p><Link to={`/domains/${result.zoneId}`} className="button solid">Review the DNS changes</Link></>
+              : <><p>Add {result.needed.length === 1 ? "this record" : "these records"} where you manage DNS for {result.domain}:</p><Code text={result.needed.map(({ type, name, content }) => `${type}  ${name}  ${content}`).join("\n")} /></>}
+          </div>
+        )}
+      </div>
     </section>
   );
 }
@@ -200,10 +206,10 @@ function Variables({ project, variables, reload }: { project: string; variables:
     <section>
       <h2>Variables</h2>
       <p className="quiet-text">Only names are shown here. The values stay at Vercel.</p>
-      <ul className="rows">{variables.map(({ id, key: name, targets: where }) => (
-        <li key={id} className="row"><code>{name}</code><span>{where.join(", ")}</span><span className="actions"><Button kind="quiet" aria-label={`Remove ${name}`} onClick={() => attempt(async () => { await call("removeVariable", { project, id }); reload(); }, `Removed ${name}`)}>Remove</Button></span></li>
-      ))}</ul>
-      <form className="inline-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+      {variables.length > 0 && <ul className="rows">{variables.map(({ id, key: name, targets: where }) => (
+        <li key={id} className="row variable"><code>{name}</code><span>{where.join(", ")}</span><span className="actions"><Button className="button quiet remove" aria-label={`Remove ${name}`} onClick={() => attempt(async () => { await call("removeVariable", { project, id }); reload(); }, `Removed ${name}`)}>Remove</Button></span></li>
+      ))}</ul>}
+      <form className="inline-form boxed set-up" onSubmit={(event) => { event.preventDefault(); void save(); }}>
         <TextField label="Name" value={key} onChange={setKey} placeholder="DATABASE_URL" />
         <TextField label="Value" secret value={value} onChange={setValue} />
         <fieldset className="checks"><legend>Used in</legend>{TARGETS.map((target) => (

@@ -1,0 +1,116 @@
+/* Domains */
+.capsule{display:inline-block;padding:2px 10px;border-radius:var(--pill);background:color-mix(in srgb,var(--ink) 7%,transparent);color:var(--ink);font-size:12.5px;line-height:1.5;white-space:nowrap}
+
+/* Before a service is connected */
+.connect-intro{display:grid;justify-items:center;align-content:center;text-align:center;min-height:min(760px,calc(100dvh - 172px));padding:56px 32px;background:var(--card);border:1px solid var(--line);border-radius:var(--radius)}
+.connect-icon{display:grid;place-items:center;width:104px;height:104px;border-radius:24px;background:var(--solid);color:var(--on-solid);margin-bottom:32px}
+.connect-icon .icon{width:56px;height:56px;stroke-width:1.3}
+.connect-intro h1{font-size:clamp(32px,4.4vw,48px);line-height:1.07;max-width:16ch}
+.connect-intro p{margin:16px 0 28px;max-width:44ch;font-size:19px;line-height:1.4;color:var(--soft);text-wrap:balance}
+.connect-intro .button{min-height:44px;padding:11px 24px;font-size:16px}
+
+/* The list */
+.zone-cards,.project-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:16px}
+.zone-cards>li,.project-cards>li{display:grid;min-width:0}
+.zone-card,.project-card{display:flex;flex-direction:column;color:inherit;transition:border-color .2s var(--ease),transform .12s ease-out}
+.zone-card:hover,.project-card:hover{border-color:var(--edge);text-decoration:none}
+.zone-card:active,.project-card:active{transform:scale(.99)}
+.zone-card b{font-size:24px;line-height:1.17;letter-spacing:-.02em;overflow-wrap:anywhere;text-wrap:balance}
+.zone-state{display:flex;align-items:center;gap:8px;margin:10px 0 22px;color:var(--soft)}
+.zone-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;margin-top:auto;padding-top:14px;border-top:1px solid var(--line);color:var(--soft);font-size:13.5px;min-height:40px}
+.zone-foot>span{overflow-wrap:anywhere}
+.zone-draft{padding:2px 10px;border-radius:var(--pill);background:var(--blue);color:var(--on-blue);font-size:12.5px;line-height:1.5}
+
+/* One domain. It fills the view, so the draft bar sits at the bottom even when there are few records. */
+.zone{display:flex;flex-direction:column;min-height:100%}
+.zone:has(.draft-dock){padding-bottom:20px}
+.zone .page-head h1{overflow-wrap:anywhere}
+.zone .filter{align-items:center;margin-top:0}
+.tally{margin-left:auto;color:var(--soft);font-size:13.5px}
+/* Clipped, not scrolled: a scrolling box would stop the header sticking to the top of the page. */
+.records{container-type:inline-size;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);overflow:clip}
+.records table{width:100%;border-collapse:collapse;table-layout:fixed}
+.records th{position:sticky;top:0;z-index:1;padding:12px 10px;background:var(--card);box-shadow:inset 0 -1px var(--line);text-align:left;font-size:13px;font-weight:600;color:var(--soft)}
+.records td{padding:15px 10px;vertical-align:baseline;font-size:14px;line-height:1.5}
+.records :is(th,td):first-child{padding-left:20px}
+.records :is(th,td):last-child{padding-right:10px}
+.records th:nth-child(1){width:92px}
+.records th:nth-child(2){width:27%}
+.records th:nth-child(4){width:92px}
+.records th:nth-child(5){width:98px}
+.records th:nth-child(6){width:142px}
+.records tbody tr+tr{border-top:1px solid var(--line)}
+.records .type .capsule{font-weight:600}
+.records .name{overflow-wrap:anywhere}
+.records .name span,.records .fact{color:var(--soft)}
+.records .content{font-family:var(--code);font-size:13px;letter-spacing:0;overflow-wrap:anywhere}
+.records .content small,.records .content .text-button{display:block;font-family:var(--font);margin-top:3px}
+.records .content .text-button{font-size:13px;padding:2px 0}
+.clamped{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.records .does{padding-block:8px}
+.records .actions{flex-wrap:nowrap;justify-content:flex-end;gap:0;min-height:36px}
+.records .drafted{white-space:nowrap;font-weight:600;font-size:13.5px;padding-right:10px}
+.records>.quiet-text{padding:22px 20px}
+.records tr.delete :is(.name,.name span,.content,.fact){text-decoration:line-through;color:var(--soft)}
+.records tr:is(.edit,.delete){background:var(--raise)}
+.button.remove:hover:not(:disabled){color:var(--bad);background:var(--bad-tint)}
+/* With a mouse, the row under it speaks up. Fingers and keyboards get the full colour from the start. */
+@media (hover:hover) and (pointer:fine){
+  .records tbody tr{transition:background-color .15s var(--ease)}
+  .records tbody tr:hover{background:var(--raise)}
+  .records tr:not(:hover,:focus-within) .button.quiet{color:var(--soft)}
+}
+@media (pointer:coarse){.records .button.quiet{min-height:44px}}
+@container (max-width:760px){
+  .records table,.records tbody{display:block}
+  .records thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .records tbody tr{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 12px;padding:16px 16px 8px}
+  .records td,.records td:first-child{padding:0}
+  .records .name{flex:1 1 60%;font-weight:600}
+  .records .name span{font-weight:400}
+  .records .content{flex:1 0 100%}
+  .records .fact:empty{display:none}
+  .records td.does{margin:0 -10px 0 auto;padding:0}
+}
+
+/* Drafted changes float over the bottom of the page, and come to rest under the last thing on it. */
+.draft-dock{position:sticky;bottom:20px;z-index:3;margin-top:auto;padding-top:28px;display:grid;justify-items:center;pointer-events:none}
+.draft-bar{pointer-events:auto;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 28px;max-width:100%;padding:10px 10px 10px 24px;background:var(--card);border:1px solid var(--edge);border-radius:28px;box-shadow:0 14px 40px -14px var(--scrim)}
+@media (prefers-reduced-transparency:no-preference){.draft-bar{background:color-mix(in srgb,var(--card) 80%,transparent);backdrop-filter:saturate(180%) blur(24px)}}
+.app:has(.draft-bar) .toasts{bottom:104px}
+@media (max-width:600px){
+  .draft-bar{width:100%;border-radius:var(--radius);padding:14px}
+  .draft-bar .actions{flex:1;justify-content:space-between}
+  .app:has(.draft-bar) .toasts{bottom:148px}
+}
+
+/* Reviewing a draft */
+.warning{flex:none;width:20px;height:20px;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;fill:none}
+.warning path:first-child{fill:var(--solid);stroke:var(--solid)}
+.warning path:last-child{stroke:var(--on-solid)}
+.risk-count{display:flex;align-items:center;gap:10px;font-weight:600}
+.review{display:grid;gap:14px}
+.review>li{border:1px solid var(--line);border-radius:var(--radius-m);padding:14px 16px 16px;min-width:0}
+.review header{display:flex;flex-wrap:wrap;align-items:center;gap:2px 12px;margin-bottom:8px}
+.review header b{font-size:17px;letter-spacing:-.016em}
+.review header span{color:var(--soft);font-size:13.5px}
+.review header .button{margin-left:auto;margin-right:-8px}
+.change{border-radius:var(--radius-s);overflow:hidden}
+.change>div{display:grid;grid-template-columns:14px minmax(0,1fr);gap:8px;padding:10px 14px;font-size:14px}
+.change .removed{background:var(--removed)}
+.change .added{background:var(--added)}
+.change .sign{font:600 14px/1.5 var(--code)}
+.change p{display:flex;flex-wrap:wrap;gap:2px 12px}
+.change p>span{min-width:0;overflow-wrap:anywhere}
+.change .when{flex:0 0 46px;font-size:13px;line-height:21px}
+.change .type,.change .name{font-weight:600}
+.change .content{flex:1 0 100%;font-family:var(--code);font-size:13px;letter-spacing:0}
+.change mark{background:color-mix(in srgb,var(--ink) 14%,transparent);color:inherit;border-radius:3px;padding-block:1px;font-weight:600;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.risk{display:flex;align-items:flex-start;gap:10px;margin-top:10px;padding:10px 14px;border:1.5px solid var(--ink);border-radius:var(--radius-s)}
+.risk .warning{margin-top:1px}
+.arrived p{background:var(--tint);border-radius:var(--radius-s);padding:10px 14px}
+.arrived:empty{display:none}
+.past .entry>summary::before{content:"";flex:none;width:7px;height:7px;border:solid var(--soft);border-width:0 1.6px 1.6px 0;rotate:-45deg;transition:rotate .2s var(--ease)}
+.past .entry[open]>summary::before{rotate:45deg}
+.past .change{margin:0 20px 10px}
+.app-row>span:nth-child(2){flex:0 0 90px}

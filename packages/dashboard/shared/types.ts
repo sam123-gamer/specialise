@@ -169,6 +169,16 @@ export interface Activity {
   chatId: string | null;
 }
 
+/** What agents did on one day, in this computer's time zone. */
+export interface DayTotals {
+  /** Like 2026-12-20. */
+  day: string;
+  runs: number;
+  finished: number;
+  tokensIn: number;
+  tokensOut: number;
+}
+
 export interface Overview {
   chats: Chat[];
   approvals: Approval[];

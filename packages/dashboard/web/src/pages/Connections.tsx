@@ -1,33 +1,118 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { AgentInfo, ConnectorInfo, ProviderInfo, ServiceInfo } from "../../../shared/types.ts";
 import { call } from "../api.ts";
-import { Button, Choice, External, gigabytes, Lamp, Page, Switch, TextField, Waiting, type Tone } from "../parts.tsx";
+import { Icon } from "../icons.tsx";
+import { Button, Choice, Dialog, External, gigabytes, Lamp, Page, Switch, TextField, Waiting, type Tone } from "../parts.tsx";
 import { attempt, messageOf, toast, useApp, useQuery } from "../state.ts";
+
+/** An answer from the service, with a way to ask again. */
+interface Asked<T> { data?: T[]; error?: string; loading: boolean; reload(): Promise<void> }
 
 export function Connections() {
   const { keysSaved } = useApp();
+  const providers = useQuery("providers", {}, "connections");
+  const agents = useQuery("agents", {});
+  const services = useQuery("services", {}, "connections");
+  const connectors = useQuery("connectors", {}, "connectors");
   return (
-    <Page title="Connections" lead={`Everything your agents can use. Keys ${keysSaved ? "are saved in this Mac's keychain" : "last until you close SPECIALISE"}, and agents never see them.`}>
-      <Providers />
-      <Agents />
-      <Shipping />
-      <Connectors />
+    <Page title="Connections" lead={<Summary providers={providers} agents={agents} services={services} connectors={connectors} />}>
+      <p className="keys-note"><Icon name="shield" />Keys {keysSaved ? "are saved in this Mac's keychain" : "last until you close SPECIALISE"}, and agents never see them.</p>
+      <Jump />
+      <Providers query={providers} />
+      <Agents query={agents} />
+      <Shipping query={services} />
+      <Connectors query={connectors} />
     </Page>
   );
 }
 
-/** One connection: a line that's always visible, and the details when it's open. */
-function Row({ tone, name, status, children, action }: { tone: Tone; name: string; status: ReactNode; children?: ReactNode; action?: ReactNode }) {
-  const [open, setOpen] = useState(false);
-  const verb = open ? "Close" : tone === "good" ? "Manage" : "Connect";
+const agentReady = ({ installed, signedIn }: AgentInfo) => installed && signedIn !== false;
+const list = new Intl.ListFormat("en-GB");
+
+/** What's connected, in one line. Anything that couldn't be checked is left out, as its own section says why. */
+function Summary({ providers, agents, services, connectors }: { providers: Asked<ProviderInfo>; agents: Asked<AgentInfo>; services: Asked<ServiceInfo>; connectors: Asked<ConnectorInfo> }) {
+  if ([providers, agents, services, connectors].some(({ data, loading }) => !data && loading)) return "Checking what's connected";
+  const counts: [number, string][] = [
+    [providers.data?.filter(({ connected }) => connected).length ?? 0, "model provider"],
+    [1 + (agents.data?.filter(agentReady).length ?? 0), "agent"], // SPECIALISE itself is always there.
+    [services.data?.filter(({ connected, problem }) => connected && !problem).length ?? 0, "shipping service"],
+    [connectors.data?.filter(({ state }) => state === "ready").length ?? 0, "connector"],
+  ];
+  const ready = counts.filter(([count]) => count > 0).map(([count, name]) => `${count} ${name}${count === 1 ? "" : "s"}`);
+  const waiting = (services.data?.filter(({ problem }) => problem).length ?? 0) + (connectors.data?.filter(({ state }) => state === "sign-in" || state === "failed").length ?? 0);
+  return `You have ${list.format(ready)} ready to use.${waiting > 0 ? ` ${waiting} ${waiting === 1 ? "needs" : "need"} your attention.` : ""}`;
+}
+
+const SECTIONS = [["models", "Models"], ["agents", "Agents"], ["shipping", "Shipping"], ["connectors", "Connectors"]] as const;
+
+/** Stays at the top while the page scrolls, shows which section is on screen, and jumps to the others. */
+function Jump() {
+  const nav = useRef<HTMLElement>(null);
+  const [current, setCurrent] = useState<string>("models");
+  useEffect(() => {
+    const scroller = nav.current?.closest("main");
+    if (!scroller) return;
+    const look = () => {
+      const line = scroller.getBoundingClientRect().top + 140;
+      const passed = SECTIONS.filter(([id]) => (document.getElementById(id)?.getBoundingClientRect().top ?? Infinity) <= line);
+      const atEnd = scroller.scrollTop > 0 && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
+      setCurrent((atEnd ? SECTIONS.at(-1) : passed.at(-1))?.[0] ?? "models");
+    };
+    look();
+    scroller.addEventListener("scroll", look, { passive: true });
+    return () => scroller.removeEventListener("scroll", look);
+  }, []);
+  const jump = (event: MouseEvent, id: string) => {
+    event.preventDefault();
+    const section = document.getElementById(id);
+    section?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    section?.focus({ preventScroll: true });
+  };
   return (
-    <li className="connection">
-      <div className="row">
-        <Lamp tone={tone} /><b>{name}</b><span>{status}</span>
-        <span className="actions">{action}{children && <Button kind="quiet" aria-expanded={open} aria-label={`${verb} ${name}`} onClick={() => setOpen(!open)}>{verb}</Button>}</span>
+    <nav ref={nav} className="jump" aria-label="On this page">
+      {SECTIONS.map(([id, name]) => <a key={id} href={`#${id}`} aria-current={current === id ? "true" : undefined} onClick={(event) => jump(event, id)}>{name}</a>)}
+    </nav>
+  );
+}
+
+function Section({ id, title, about, action, children }: { id: (typeof SECTIONS)[number][0]; title: string; about: string; action?: ReactNode; children: ReactNode }) {
+  return (
+    <section id={id} className="connect-section" tabIndex={-1} aria-labelledby={`${id}-title`}>
+      <header><div><h2 id={`${id}-title`}>{title}</h2><p>{about}</p></div>{action}</header>
+      {children}
+    </section>
+  );
+}
+
+/** One service: what it is, how it's doing in words, and what to press. Longer work opens over the page, so the grid never moves. */
+function ServiceCard({ name, about, tone, state, corner, children }: { name: string; about: string; tone: Tone; state: ReactNode; corner?: ReactNode; children?: ReactNode }) {
+  return (
+    <li className="card service">
+      <div className="service-top">
+        <span className="tile" aria-hidden="true">{name.slice(0, 1).toUpperCase()}</span>
+        <div><h3>{name}</h3><p>{about}</p></div>
+        {corner}
       </div>
-      {open && <div className="detail">{children}</div>}
+      <div className="service-foot"><p className={tone === "bad" ? "state bad" : "state"}><Lamp tone={tone} /><span>{state}</span></p>{children && <span className="actions">{children}</span>}</div>
     </li>
+  );
+}
+
+/** A button and the dialog it opens. Closing puts the keyboard back on the button. */
+function Opens({ verb, name, title = name, solid, wide, children }: { verb: string; name: string; title?: string; solid?: boolean; wide?: boolean; children(close: () => void): ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const home = useRef<HTMLSpanElement>(null);
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (wasOpen.current && !open) home.current?.querySelector("button")?.focus();
+    wasOpen.current = open;
+  }, [open]);
+  const close = () => setOpen(false);
+  return (
+    <span ref={home} className="opens">
+      <Button kind={solid ? "solid" : "plain"} aria-haspopup="dialog" aria-label={name ? `${verb} ${name}` : undefined} onClick={() => setOpen(true)}>{verb}</Button>
+      {open && <Dialog title={title} onClose={close} {...(wide ? { wide } : {})}><div className="sheet">{children(close)}</div></Dialog>}
+    </span>
   );
 }
 
@@ -35,12 +120,12 @@ function Row({ tone, name, status, children, action }: { tone: Tone; name: strin
 function useForm() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const submit = async (work: () => Promise<unknown>, done: string): Promise<boolean> => {
+  const submit = async (work: () => Promise<unknown>, done?: string): Promise<boolean> => {
     setBusy(true);
     setError(null);
     try {
       await work();
-      toast(done);
+      if (done) toast(done);
       return true;
     } catch (problem) {
       setError(messageOf(problem));
@@ -49,7 +134,7 @@ function useForm() {
       setBusy(false);
     }
   };
-  return { error: error && <p className="error" role="alert">{error}</p>, busy, submit };
+  return { error: error && <p className="error" role="alert">{error}</p>, problem: error, busy, submit };
 }
 
 // Models
@@ -58,11 +143,13 @@ type Filter = "suggested" | "free" | "all";
 /** Good places to start: one on this computer, one without an account, then the strongest. */
 const SUGGESTED = ["ollama", "kilo", "anthropic", "openrouter", "groq"];
 
-function Providers() {
-  const query = useQuery("providers", {}, "connections");
+/** How many to list before asking. Nearly a hundred at once would bury the rest of the page. */
+const FEW = 12;
+
+function Providers({ query }: { query: Asked<ProviderInfo> }) {
   const [filter, setFilter] = useState<Filter>("suggested");
   const [search, setSearch] = useState("");
-  const [adding, setAdding] = useState(false);
+  const [everything, setEverything] = useState(false);
   const all = query.data ?? [];
   const connected = all.filter((provider) => provider.connected);
   const word = search.trim().toLowerCase();
@@ -72,20 +159,24 @@ function Providers() {
     : filter === "all" || provider.access !== "paid";
   const others = all.filter((provider) => !provider.connected && wanted(provider));
   if (filter === "suggested") others.sort((a, b) => SUGGESTED.indexOf(a.id) - SUGGESTED.indexOf(b.id));
+  const shown = everything ? others : others.slice(0, FEW);
   return (
-    <section>
-      <header className="section-head"><h2>Models</h2><Button onClick={() => setAdding(!adding)} aria-expanded={adding}>Add another address</Button></header>
-      <p className="quiet-text">The SPECIALISE agent can use any of these. The terminal app shares the same connections.</p>
-      {adding && <CustomProvider onDone={() => setAdding(false)} />}
+    <Section id="models" title="Models" about="The SPECIALISE agent can use any of these. The terminal app shares the same connections."
+      action={<Opens verb="Add another address" name="" title="Add another address">{(close) => <CustomProvider onDone={close} />}</Opens>}>
       <Waiting {...query} loading={query.loading && !query.data} what="providers" />
       {connected.length > 0 && <ul className="rows">{connected.map((provider) => <Provider key={provider.id} provider={provider} />)}</ul>}
-      <div className="filter">
-        <Choice label="Show providers" value={filter} options={[["suggested", "Suggested"], ["free", "Free to start"], ["all", `All ${all.length}`]]} onChange={setFilter} />
-        <input type="search" aria-label="Search providers" placeholder="Search providers" value={search} onChange={(event) => setSearch(event.target.value)} />
-      </div>
-      <ul className="rows">{others.map((provider) => <Provider key={provider.id} provider={provider} />)}</ul>
-      {query.data && word !== "" && others.length === 0 && <p className="quiet-text">No provider has that name. If it offers an OpenAI-compatible address, add it yourself.</p>}
-    </section>
+      {query.data && (
+        <>
+          <div className="filter">
+            <Choice label="Show providers" value={filter} options={[["suggested", "Suggested"], ["free", "Free to start"], ["all", `All ${all.length}`]]} onChange={(next) => { setFilter(next); setEverything(false); }} />
+            <input type="search" aria-label="Search providers" placeholder="Search providers" value={search} onChange={(event) => setSearch(event.target.value)} />
+          </div>
+          {shown.length > 0 && <ul className="rows">{shown.map((provider) => <Provider key={provider.id} provider={provider} />)}</ul>}
+          {shown.length < others.length && <p className="more"><Button onClick={() => setEverything(true)}>Show {others.length - shown.length} more</Button></p>}
+          {word !== "" && others.length === 0 && <p className="quiet-text">{connected.some(wanted) ? "That one is already connected." : "No provider has that name. If it offers an OpenAI-compatible address, add it yourself."}</p>}
+        </>
+      )}
+    </Section>
   );
 }
 
@@ -93,13 +184,23 @@ const ACCESS = { local: "On this computer", none: "Free, no account", free: "Fre
 
 function Provider({ provider }: { provider: ProviderInfo }) {
   const { id, name, access, kind, connected, custom, note } = provider;
+  const [open, setOpen] = useState(false);
   const status = connected === "environment" ? "Connected through your terminal's settings" : connected ? "Connected" : custom ? note : ACCESS[access];
+  const verb = open ? "Close" : connected ? "Manage" : "Connect";
   return (
-    <Row tone={connected ? "good" : "off"} name={name} status={status}>
-      {note && <p className="quiet-text">{note}</p>}
-      {kind === "ollama" ? <Ollama provider={provider} /> : <ProviderForm provider={provider} />}
-      {connected && connected !== "environment" && <Button kind="danger" onClick={() => attempt(() => call("disconnectProvider", { id }), `Disconnected ${name}`)}>Disconnect</Button>}
-    </Row>
+    <li className="connection">
+      <div className="row">
+        <Lamp tone={connected ? "good" : "off"} /><b>{name}</b><span>{status}</span>
+        <span className="actions"><Button kind="quiet" aria-expanded={open} aria-label={`${verb} ${name}`} onClick={() => setOpen(!open)}>{verb}</Button></span>
+      </div>
+      {open && (
+        <div className="detail">
+          {note && <p className="quiet-text">{note}</p>}
+          {kind === "ollama" ? <Ollama provider={provider} /> : <ProviderForm provider={provider} />}
+          {connected && connected !== "environment" && <Button kind="danger" onClick={() => attempt(() => call("disconnectProvider", { id }), `Disconnected ${name}`)}>Disconnect</Button>}
+        </div>
+      )}
+    </li>
   );
 }
 
@@ -133,7 +234,7 @@ function CustomProvider({ onDone }: { onDone(): void }) {
   const [key, setKey] = useState("");
   const form = useForm();
   return (
-    <form className="inline-form boxed" onSubmit={(event) => { event.preventDefault(); void form.submit(() => call("addProvider", { name, url, key }), `${name} is connected`).then((ok) => { if (ok) onDone(); }); }}>
+    <form className="sheet-form" onSubmit={(event) => { event.preventDefault(); void form.submit(() => call("addProvider", { name, url, key }), `${name} is connected`).then((ok) => { if (ok) onDone(); }); }}>
       <TextField label="Name" value={name} onChange={setName} autoFocus />
       <TextField label="Address" value={url} onChange={setUrl} placeholder="https://api.example.com/v1" hint="Any OpenAI-compatible address, up to and including the version" />
       <TextField label="Key, if it needs one" secret value={key} onChange={setKey} />
@@ -149,8 +250,9 @@ function Ollama({ provider }: { provider: ProviderInfo }) {
   const models = useQuery(server.data?.running ? "models" : null, { id: provider.id }, "connections");
   const [name, setName] = useState("");
   const form = useForm();
+  const fetching = useForm();
   const have = new Set(models.data?.map(({ id }) => id));
-  const get = (model: string) => attempt(() => call("download", { model }));
+  const get = (model: string) => fetching.submit(() => call("download", { model }));
   const active = Object.values(downloads).filter(({ status, model }) => !(status === "done" && have.has(model)));
   if (!server.data) return <Waiting {...server} what="Ollama" />;
   return (
@@ -163,19 +265,20 @@ function Ollama({ provider }: { provider: ProviderInfo }) {
           {models.data && models.data.length > 0 && <p><b>Downloaded:</b> {models.data.map(({ id }) => id).join(", ")}</p>}
           {active.map(({ model, status, completed, total, error }) => (
             <div key={model} className="download">
-              <span>{model}: {error ?? (status === "done" ? "Ready" : total > 0 ? `${gigabytes(completed)} of ${gigabytes(total)} GB` : status)}</span>
+              <span className={error ? "bad" : undefined}><b>{model}</b> {error ?? (status === "done" ? "Ready" : total > 0 ? `${gigabytes(completed)} of ${gigabytes(total)} GB` : status)}</span>
               {!error && status !== "done" && <><progress aria-label={`Downloading ${model}`} max={1} value={total > 0 ? completed / total : undefined} /><Button kind="quiet" onClick={() => call("cancelDownload", { model })}>Cancel</Button></>}
             </div>
           ))}
           <h3>Download a model</h3>
           <ul className="suggestions">
             {server.data.suggested.filter(({ id }) => !have.has(id)).map(({ id, gigabytes: size, memory, about }) => (
-              <li key={id}><div><b>{id}</b><small>{about} {size} GB download, for {memory} GB of memory or more.</small></div><Button disabled={downloads[id] !== undefined && !downloads[id].error && downloads[id].status !== "done"} onClick={() => get(id)}>Download</Button></li>
+              <li key={id}><div><b>{id}</b><small>{about} {size} GB download, for {memory} GB of memory or more.</small></div><Button disabled={downloads[id] !== undefined && !downloads[id].error && downloads[id].status !== "done"} aria-label={`Download ${id}`} onClick={() => get(id)}>Download</Button></li>
             ))}
           </ul>
-          <form className="inline-form" onSubmit={(event) => { event.preventDefault(); void get(name).then(() => setName("")); }}>
+          <form className="inline-form" onSubmit={(event) => { event.preventDefault(); void get(name).then((ok) => { if (ok) setName(""); }); }}>
             <TextField label="Any other model" value={name} onChange={setName} placeholder="A name from ollama.com" />
             <Button type="submit" disabled={!name.trim()}>Download</Button>
+            {fetching.error}
           </form>
         </>
       )}
@@ -185,31 +288,38 @@ function Ollama({ provider }: { provider: ProviderInfo }) {
 
 // Agents
 
-function Agents() {
-  const query = useQuery("agents", {});
+function Agents({ query }: { query: Asked<AgentInfo> }) {
+  const rank = (agent: AgentInfo) => (agentReady(agent) ? 0 : agent.installed ? 1 : 2);
   return (
-    <section>
-      <header className="section-head"><h2>Agents</h2><Button onClick={query.reload} busy={query.loading && !!query.data}>Look again</Button></header>
-      <p className="quiet-text">SPECIALISE finds the coding agents on this computer and runs them with your own sign-in.</p>
+    <Section id="agents" title="Agents" about="SPECIALISE finds the coding agents on this computer and runs them with your own sign-in."
+      action={<Button onClick={query.reload} busy={query.loading && !!query.data}>Look again</Button>}>
       <Waiting {...query} loading={query.loading && !query.data} what="agents" />
-      <ul className="rows">
-        <li className="connection"><div className="row"><Lamp tone="good" /><b>SPECIALISE</b><span>Built in. Pause, guide, stop and undo every step, including sub-agents.</span></div></li>
-        {query.data?.map((agent) => <Agent key={agent.id} agent={agent} />)}
+      <ul className="services">
+        <ServiceCard name="SPECIALISE" about="Pause, guide, stop and undo every step, including sub-agents." tone="good" state="Built in" />
+        {query.data?.toSorted((a, b) => rank(a) - rank(b)).map((agent) => <Agent key={agent.id} agent={agent} />)}
       </ul>
-    </section>
+    </Section>
   );
 }
 
-function Agent({ agent: { id, name, installed, version, signedIn, help, docs, abilities } }: { agent: AgentInfo }) {
-  const ready = installed && signedIn !== false;
+function Agent({ agent }: { agent: AgentInfo }) {
+  const { id, name, installed, version, signedIn, help, docs, abilities } = agent;
+  const ready = agentReady(agent);
   const status = !installed ? "Not installed" : signedIn === false ? "Installed, but not signed in" : `Ready${version ? `, version ${version}` : ""}`;
   return (
-    <Row tone={ready ? "good" : installed ? "ask" : "off"} name={name} status={status}>
-      <p className="quiet-text">You can start it, answer its questions and stop it. {abilities.steer ? "You can guide it while it works." : "Guidance has to wait until it stops."} Use Git to undo its changes.</p>
-      {id === "claude-code" && <p className="quiet-text">Claude Code's own settings also apply. Anything you've allowed there runs without asking here.</p>}
-      {!ready && help && <><p>{installed ? "Sign in by running this in a terminal:" : "Install it by running this in a terminal:"}</p><pre className="command">{help}</pre></>}
-      <p><External href={docs}>Read its documentation</External></p>
-    </Row>
+    <ServiceCard name={name} about={abilities.steer ? "You can guide it while it works." : "Takes guidance once it stops."} tone={ready ? "good" : installed ? "ask" : "off"} state={status}>
+      <Opens verb={ready ? "Details" : installed ? "Sign in" : "Set up"} name={name} solid={installed && !ready}>
+        {() => (
+          <>
+            <p className="state"><Lamp tone={ready ? "good" : installed ? "ask" : "off"} />{status}</p>
+            {!ready && help && <div><p>{installed ? "Sign in by running this in a terminal:" : "Install it by running this in a terminal:"}</p><pre className="command">{help}</pre></div>}
+            <p className="quiet-text">You can start it, answer its questions and stop it. {abilities.steer ? "You can guide it while it works." : "Guidance has to wait until it stops."} Use Git to undo its changes.</p>
+            {id === "claude-code" && <p className="quiet-text">Claude Code's own settings also apply. Anything you've allowed there runs without asking here.</p>}
+            <p><External href={docs}>Read its documentation</External></p>
+          </>
+        )}
+      </Opens>
+    </ServiceCard>
   );
 }
 
@@ -226,15 +336,12 @@ const SERVICES = {
   },
 };
 
-function Shipping() {
-  const query = useQuery("services", {}, "connections");
+function Shipping({ query }: { query: Asked<ServiceInfo> }) {
   return (
-    <section>
-      <h2>Shipping</h2>
-      <p className="quiet-text">Agents ask before each deploy, and can only draft DNS changes. Applying a draft is always up to you.</p>
+    <Section id="shipping" title="Shipping" about="Agents ask before each deploy, and can only draft DNS changes. Applying a draft is always up to you.">
       <Waiting {...query} loading={query.loading && !query.data} what="services" />
-      <ul className="rows">{query.data?.map((service) => <Service key={service.id} service={service} />)}</ul>
-    </section>
+      {query.data && <ul className="services">{query.data.map((service) => <Service key={service.id} service={service} />)}</ul>}
+    </Section>
   );
 }
 
@@ -243,14 +350,21 @@ function Service({ service: { id, connected, account, problem } }: { service: Se
   const [token, setToken] = useState("");
   const form = useForm();
   return (
-    <Row tone={problem ? "bad" : connected ? "good" : "off"} name={name} status={problem ?? (connected ? `Connected${account ? ` to ${account}` : ""}` : about)}>
-      <form className="inline-form" onSubmit={(event) => { event.preventDefault(); void form.submit(() => call("connectService", { id, token }), `${name} is connected`).then((ok) => { if (ok) setToken(""); }); }}>
-        <TextField secret label={connected ? "New token" : "Token"} value={token} onChange={setToken} hint={<>{hint} <External href={link}>Open {name}'s token page</External></>} />
-        <Button type="submit" kind="solid" busy={form.busy} disabled={!token.trim()}>Connect</Button>
-        {form.error}
-      </form>
-      {connected && <Button kind="danger" onClick={() => attempt(() => call("disconnectService", { id }), `Disconnected ${name}`)}>Disconnect</Button>}
-    </Row>
+    <ServiceCard name={name} about={about} tone={problem ? "bad" : connected ? "good" : "off"} state={problem ?? (connected ? `Connected${account ? ` to ${account}` : ""}` : "Not connected")}>
+      <Opens verb={connected && !problem ? "Manage" : "Connect"} name={name} solid={!connected || !!problem}>
+        {(close) => (
+          <>
+            {problem && <p className="error">{problem}</p>}
+            <form className="sheet-form" onSubmit={(event) => { event.preventDefault(); void form.submit(() => call("connectService", { id, token }), `${name} is connected`).then((ok) => { if (ok) { setToken(""); close(); } }); }}>
+              <TextField secret label={connected ? "New token" : "Token"} value={token} onChange={setToken} hint={<>{hint} <External href={link}>Open {name}'s token page</External></>} />
+              <Button type="submit" kind="solid" busy={form.busy} disabled={!token.trim()}>Connect</Button>
+              {form.error}
+            </form>
+            {connected && <footer><Button kind="danger" onClick={() => form.submit(() => call("disconnectService", { id }), `Disconnected ${name}`).then((ok) => { if (ok) close(); })}>Disconnect {name}</Button></footer>}
+          </>
+        )}
+      </Opens>
+    </ServiceCard>
   );
 }
 
@@ -273,37 +387,38 @@ const PRESETS: Preset[] = [
   { name: "Hugging Face", url: "https://huggingface.co/mcp", about: "Models, datasets and papers, no account" },
 ];
 
-function Connectors() {
-  const query = useQuery("connectors", {}, "connectors");
-  const [adding, setAdding] = useState(false);
+function Connectors({ query }: { query: Asked<ConnectorInfo> }) {
   const addresses = new Set(query.data?.map(({ address }) => address));
+  const presets = PRESETS.filter(({ url }) => !addresses.has(url));
   return (
-    <section>
-      <header className="section-head"><h2>Connectors</h2><Button onClick={() => setAdding(!adding)} aria-expanded={adding}>Add your own</Button></header>
-      <p className="quiet-text">Tools for the SPECIALISE agent and Claude Code, connected once. Each use asks first unless your rules allow it. New chats pick up changes.</p>
-      {adding && <OwnConnector onDone={() => setAdding(false)} />}
+    <Section id="connectors" title="Connectors" about="Tools for the SPECIALISE agent and Claude Code, connected once. Each use asks first unless your rules allow it. New chats pick up changes."
+      action={<Opens verb="Add your own" name="" title="Add your own connector">{(close) => <OwnConnector onDone={close} />}</Opens>}>
       <Waiting {...query} loading={query.loading && !query.data} what="connectors" />
-      {query.data && query.data.length > 0 && <ul className="rows">{query.data.map((connector) => <Connector key={connector.id} connector={connector} />)}</ul>}
-      {query.data && <ul className="presets">{PRESETS.filter(({ url }) => !addresses.has(url)).map((preset) => <PresetRow key={preset.name} preset={preset} />)}</ul>}
-    </section>
+      {query.data && query.data.length > 0 && <ul className="services">{query.data.map((connector) => <Connector key={connector.id} connector={connector} />)}</ul>}
+      {query.data && query.data.length > 0 && presets.length > 0 && <h3 className="group">Ready to add</h3>}
+      {query.data && <ul className="services">{presets.map((preset) => <PresetCard key={preset.name} preset={preset} />)}</ul>}
+    </Section>
   );
 }
 
-function PresetRow({ preset: { name, url, about, token: page } }: { preset: Preset }) {
-  const [open, setOpen] = useState(false);
+function PresetCard({ preset: { name, url, about, token: page } }: { preset: Preset }) {
   const [token, setToken] = useState("");
-  const add = () => attempt(() => call("addConnector", { kind: "http", name, url, ...(token ? { token } : {}) }));
+  const form = useForm();
+  const add = () => form.submit(() => call("addConnector", { kind: "http", name, url, ...(token ? { token } : {}) }), `Added ${name}`);
   return (
-    <li>
-      <div><b>{name}</b><small>{about}</small></div>
-      {page ? <Button aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Close" : "Add"}</Button> : <Button aria-label={`Add ${name}`} onClick={add}>Add</Button>}
-      {open && page && (
-        <form className="inline-form" onSubmit={(event) => { event.preventDefault(); void add(); }}>
-          <TextField secret label="Access token" value={token} onChange={setToken} hint={<External href={page}>Create one at {name}, limited to what agents need</External>} />
-          <Button type="submit" kind="solid" disabled={!token.trim()}>Connect</Button>
-        </form>
-      )}
-    </li>
+    <ServiceCard name={name} about={about} tone={form.problem ? "bad" : "off"} state={form.problem ? <span role="alert">{form.problem}</span> : "Not added"}>
+      {page ? (
+        <Opens verb="Add" name={name}>
+          {() => (
+            <form className="sheet-form" onSubmit={(event) => { event.preventDefault(); void add(); }}>
+              <TextField secret label="Access token" value={token} onChange={setToken} hint={<External href={page}>Create one at {name}, limited to what agents need</External>} />
+              <Button type="submit" kind="solid" busy={form.busy} disabled={!token.trim()}>Connect</Button>
+              {form.error}
+            </form>
+          )}
+        </Opens>
+      ) : <Button aria-label={`Add ${name}`} onClick={add}>Add</Button>}
+    </ServiceCard>
   );
 }
 
@@ -312,27 +427,28 @@ const STATES: Record<ConnectorInfo["state"], [Tone, string]> = {
 };
 
 function Connector({ connector: { id, name, state, problem, signInUrl, tools, address } }: { connector: ConnectorInfo }) {
+  const form = useForm();
   const [tone, text] = STATES[state];
   const active = tools.filter(({ on }) => on).length;
+  const about = PRESETS.find(({ url }) => url === address)?.about ?? address;
   return (
-    <li className="connection">
-      <div className="row">
-        <Lamp tone={tone} /><b>{name}</b><span>{problem ?? (state === "ready" ? `${active} of ${tools.length} tools on` : text)}</span>
-        <span className="actions">
-          {signInUrl && <a className="button solid" href={signInUrl} target="_blank" rel="noopener noreferrer">Sign in</a>}
-          {state === "failed" && <Button onClick={() => attempt(() => call("reconnect", { id }))}>Try again</Button>}
-          <Switch label={`${name} on`} on={state !== "off"} onChange={(on) => void attempt(() => call("turnConnector", { id, on }))} />
-        </span>
-      </div>
-      <details className="detail">
-        <summary>Details</summary>
-        <p className="quiet-text address">{address}</p>
-        {tools.length > 0 && <ul className="tools">{tools.map((tool) => (
-          <li key={tool.name}><Switch label={tool.name} on={tool.on} onChange={(on) => void attempt(() => call("turnTool", { id, tool: tool.name, on }))} /><div><b>{tool.name}</b><small>{tool.description}</small></div></li>
-        ))}</ul>}
-        <Button kind="danger" onClick={() => attempt(() => call("removeConnector", { id }), `Removed ${name}`)}>Remove {name}</Button>
-      </details>
-    </li>
+    <ServiceCard name={name} about={about} tone={tone} state={problem ?? (state === "ready" ? `${active} of ${tools.length} tools on` : text)}
+      corner={<Switch label={`${name} on`} on={state !== "off"} onChange={(on) => void attempt(() => call("turnConnector", { id, on }))} />}>
+      {signInUrl && <a className="button solid" href={signInUrl} target="_blank" rel="noopener noreferrer">Sign in<span className="unseen"> to {name}</span></a>}
+      {state === "failed" && <Button aria-label={`Try ${name} again`} onClick={() => attempt(() => call("reconnect", { id }))}>Try again</Button>}
+      <Opens verb="Manage" name={name} wide={tools.length > 0}>
+        {() => (
+          <>
+            <p className="quiet-text address">{address}</p>
+            {form.error}
+            {tools.length > 0 && <ul className="tools">{tools.map((tool) => (
+              <li key={tool.name}><div><b>{tool.name}</b><small>{tool.description}</small></div><Switch label={tool.name} on={tool.on} onChange={(on) => void form.submit(() => call("turnTool", { id, tool: tool.name, on }))} /></li>
+            ))}</ul>}
+            <footer><Button kind="danger" onClick={() => form.submit(() => call("removeConnector", { id }), `Removed ${name}`)}>Remove {name}</Button></footer>
+          </>
+        )}
+      </Opens>
+    </ServiceCard>
   );
 }
 
@@ -356,7 +472,7 @@ function OwnConnector({ onDone }: { onDone(): void }) {
     return call("addConnector", { kind, name, command, args, ...(Object.keys(env).length > 0 ? { env } : {}) });
   }, `Added ${name}`).then((ok) => { if (ok) onDone(); });
   return (
-    <form className="inline-form boxed" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+    <form className="sheet-form" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
       <Choice label="Kind" value={kind} options={[["http", "Web address"], ["command", "Command"]]} onChange={(next) => { setKind(next); setWhere(""); setSecret(""); }} />
       <TextField label="Name" value={name} onChange={setName} autoFocus />
       {kind === "http" ? (

@@ -1,0 +1,84 @@
+/* Connections */
+.keys-note{display:flex;align-items:center;gap:8px;color:var(--soft);margin-top:-12px}
+.keys-note .icon{width:18px;height:18px}
+
+/* Jumps between sections, and stays in reach while the page scrolls */
+.jump{position:sticky;top:8px;z-index:4;display:flex;gap:2px;width:fit-content;max-width:100%;margin-top:24px;padding:4px;background:var(--card);border:1px solid var(--line);border-radius:var(--pill)}
+.jump a{padding:6px 16px;border-radius:var(--pill);color:var(--ink);font-size:14px;line-height:1.43;transition:background-color .2s var(--ease),color .2s var(--ease)}
+.jump a:hover{background:var(--well);text-decoration:none}
+.jump a[aria-current]{background:var(--solid);color:var(--on-solid)}
+@media (prefers-reduced-transparency:no-preference){.jump{background:color-mix(in srgb,var(--card) 80%,transparent);backdrop-filter:saturate(180%) blur(20px)}}
+
+.page>.connect-section{margin-top:56px;scroll-margin-top:76px;outline:none}
+.page>.jump+.connect-section{margin-top:32px}
+.connect-section>header{display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:12px 24px;margin-bottom:18px}
+.connect-section>header>div{flex:1 1 320px}
+.connect-section>header>div>h2{font-size:24px}
+.connect-section>header>div>p{color:var(--soft);margin-top:5px;max-width:76ch;text-wrap:pretty}
+.connect-section .group{font-size:17px;margin:28px 0 12px}
+.connect-section .more{margin-top:14px;text-align:center}
+
+/* One service to a card */
+.services{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:16px}
+.service{display:flex;flex-direction:column;gap:18px;padding:20px}
+.service-top{display:flex;align-items:flex-start;gap:14px}
+.service-top>div{flex:1;min-width:0}
+.service-top h3{font-size:17px;line-height:1.24;letter-spacing:-.016em;overflow-wrap:anywhere}
+.service-top p{color:var(--soft);font-size:14px;line-height:1.43;margin-top:3px;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.service .tile{font-size:20px;font-weight:600;letter-spacing:-.02em}
+.service-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;min-height:50px;margin-top:auto;padding-top:14px;border-top:1px solid var(--line)}
+.service-foot .actions{margin-left:auto}
+.sheet .state,.service .state{display:flex;align-items:center;gap:9px;font-size:14px;min-width:0}
+.service .state>span{min-width:0;overflow-wrap:anywhere}
+.service .state .lamp,.sheet .state .lamp{align-self:flex-start;margin-top:5px}
+.service .state.bad{color:var(--bad)}
+.service-foot .state{flex:1 1 auto}
+
+/* A provider that opens in place */
+.connection .detail{padding:2px 20px 20px 42px;display:grid;gap:14px;justify-items:start}
+.connection .detail>*{margin:0;max-width:100%}
+.connection .detail .inline-form{width:100%}
+.connection .detail .inline-form>.button:first-child{margin-top:0}
+.connection .detail .error{max-width:none}
+.connection .detail h3{margin-top:6px}
+@media (prefers-reduced-motion:no-preference){
+  .connection .detail{animation:detail-in .24s var(--ease)}
+  @keyframes detail-in{from{opacity:0;transform:translateY(-4px)}}
+}
+.download{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;width:100%;max-width:640px}
+.download>span{flex:1 1 220px;min-width:0;overflow-wrap:anywhere;font-size:14px}
+.download .bad{color:var(--bad)}
+.download progress{appearance:none;width:160px;height:6px;border:0;border-radius:var(--pill);overflow:hidden;background:color-mix(in srgb,var(--ink) 12%,transparent)}
+.download progress::-webkit-progress-bar{background:transparent}
+.download progress::-webkit-progress-value{background:var(--blue);border-radius:var(--pill);transition:width .3s var(--ease)}
+.download progress::-moz-progress-bar{background:var(--blue);border-radius:var(--pill)}
+/* Before the size is known: a steady part-filled bar, since the words beside it say what's happening */
+.download progress:indeterminate{background:color-mix(in srgb,var(--focus) 40%,transparent)}
+.suggestions,.tools{width:100%}
+.suggestions li,.tools li{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 0}
+.suggestions li+li,.tools li+li{border-top:1px solid var(--line)}
+.suggestions li>div,.tools li>div{min-width:0;overflow-wrap:anywhere}
+.suggestions small,.tools small{display:block;margin-top:2px}
+
+/* What opens over the page */
+.sheet{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+.sheet>*{margin:0}
+.sheet .command{margin-top:8px}
+.sheet-form{display:grid;gap:16px}
+.sheet-form>.button{justify-self:start}
+.sheet>footer{border-top:1px solid var(--line);padding-top:16px;margin-top:4px}
+.sheet .address{font:12.5px/1.5 var(--code);letter-spacing:0;overflow-wrap:anywhere}
+
+@media (max-width:800px){
+  .connection>.row{display:grid;grid-template-columns:10px minmax(0,1fr) auto;gap:0 12px}
+  .connection>.row>b{min-width:0}
+  .connection>.row>span:not(.actions){grid-area:2/2;padding:0;font-size:14px}
+  .connection>.row>.actions{grid-area:1/3/3/4;margin:0}
+  .connection .detail{padding:2px 16px 18px}
+  .connect-section .filter input[type=search]{max-width:none}
+}
+@media (max-width:480px){
+  .jump{width:100%}
+  .jump a{flex:1 1 auto;padding-inline:8px;text-align:center}
+  .suggestions li{align-items:flex-start}
+}
