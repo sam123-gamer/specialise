@@ -1,13 +1,10 @@
 import { useDeferredValue, useState } from "react";
 import type { Activity } from "../../../shared/types.ts";
-import { Icon, type IconName } from "../icons.tsx";
+import { Icon } from "../icons.tsx";
+import { kindOf } from "../kinds.ts";
 import { Empty, Link, Output, Page, Waiting } from "../parts.tsx";
 import { useApp, useQuery } from "../state.ts";
 
-const KINDS: Record<string, [string, IconName]> = {
-  task: ["Task", "chat"], approval: ["Answer", "check"], failure: ["Failure", "close"], dns: ["DNS", "globe"], deploy: ["Deploy", "deploy"],
-  connector: ["Connector", "plug"], provider: ["Model", "stack"], service: ["Service", "bolt"], rules: ["Rules", "shield"],
-};
 const LIMIT = 200;
 
 /** Today, Yesterday, then dates. The year only shows when it isn't this one. */
@@ -20,7 +17,7 @@ function dayName(at: string): string {
 }
 
 export function History() {
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(() => new URLSearchParams(location.search).get("q") ?? "");
   const query = useDeferredValue(search);
   const history = useQuery("history", { query, limit: LIMIT });
   const days = new Map<string, Activity[]>();
@@ -46,13 +43,13 @@ export function History() {
 
 function Entry({ entry: { at, kind, title, detail, chatId } }: { entry: Activity }) {
   const { chats } = useApp();
-  const [kindName, icon] = KINDS[kind] ?? [kind, "clock"];
+  const { name: kindName, icon } = kindOf({ kind, title });
   const inChat = chats.some(({ id }) => id === chatId);
   const more = detail !== "" && detail !== title;
   const time = new Date(at);
   const line = (
     <>
-      <span className={kind === "failure" ? "dot bad" : "dot"}><Icon name={kind === "approval" && title.startsWith("Denied") ? "close" : icon} /></span>
+      <span className={kind === "failure" ? "dot bad" : "dot"}><Icon name={icon} /></span>
       <span className="what"><b>{title}</b><small>{kindName}</small></span>
       <time dateTime={time.toISOString()} title={time.toLocaleString()}>{time.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</time>
     </>

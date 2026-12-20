@@ -16,13 +16,19 @@ On a Mac it opens by itself. Otherwise, open the link it shows. Each launch make
 
 | Page | Does |
 |---|---|
-| **Control** | Start a task. See every agent and sub-agent, and pause or stop them |
+| **Dashboard** | Daily numbers and charts. Start a task, and see, pause or stop every agent and sub-agent |
 | **Needs you** | Every question from every agent, with the exact change or command |
 | **Deploys** | Vercel: deploy, promote, roll back, build logs, domains and variables |
 | **Domains** | Cloudflare: edit DNS as a draft, review it, apply it, undo it. Lists Workers and Pages |
 | **Connections** | Models, agents, Vercel, Cloudflare and connectors |
 | **Rules** | What agents may do alone, must ask about, or may never do |
 | **History** | What was asked, allowed and changed |
+
+## Look
+
+White, black and one blue, with a light and a dark theme. The sliders icon at the top right changes the theme and turns the adaptive pointer on or off. Command K searches pages and chats.
+
+Colours live in `web/src/styles/tokens.css`. Blue means you can act on something or it's happening now. Red is only for failures and deleting.
 
 ## Connections
 
@@ -54,6 +60,7 @@ On a Mac it opens by itself. Otherwise, open the link it shows. Each launch make
 - **Vercel and Cloudflare are tested against stand-ins** built from their published APIs, not yet real accounts.
 - **Claude Code's own settings also apply.** What you've allowed there runs without asking here.
 - **Other agents describe their own actions.** The approval shows what they say they'll do.
+- **The adaptive pointer hasn't been tried in Firefox,** and nobody has used the app with a real screen reader yet.
 - **Undo lasts until the app closes,** and covers only the SPECIALISE agent's file edits.
 - **An approved command can do anything your account can,** including reading the database or keychain.
 - **Conversations aren't encrypted.** They're in a file only your account can read, at `~/.local/share/specialise`.

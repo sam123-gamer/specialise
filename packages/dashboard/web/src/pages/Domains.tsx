@@ -3,7 +3,7 @@ import type { DnsApplied, DnsChange, DnsFields, DnsRecord } from "../../../share
 import { call, type Output } from "../api.ts";
 import { Icon, type IconName } from "../icons.tsx";
 import { Ago, Button, Dialog, Lamp, Link, Page, TextField, Waiting } from "../parts.tsx";
-import { attempt, messageOf, useQuery } from "../state.ts";
+import { attempt, messageOf, toast, useQuery } from "../state.ts";
 
 const TYPES = ["A", "AAAA", "CNAME", "TXT", "MX", "NS"] as const;
 const CAN_PROXY = ["A", "AAAA", "CNAME"];
@@ -39,7 +39,7 @@ export function Domains({ zoneId }: { zoneId: string | undefined }) {
       {zones.data?.length === 0 && <p className="quiet-text">There are no domains on this account yet.</p>}
       {zones.data && zones.data.length > 0 && <ul className="zone-cards">{zones.data.map(({ id, name, status, account, draft }) => (
         <li key={id}><Link to={`/domains/${id}`} className="card zone-card">
-          <b>{name}</b>
+          <span className="zone-top"><b>{name}</b><span className="tile"><Icon name="globe" /></span></span>
           <span className="zone-state"><Lamp tone={status === "active" ? "good" : "ask"} />{status === "active" ? "Active" : `Status: ${status}`}</span>
           <span className="zone-foot"><span>{account}</span>{draft > 0 && <span className="zone-draft">{draft} {draft === 1 ? "change" : "changes"} drafted</span>}</span>
         </Link></li>
@@ -233,6 +233,8 @@ function ChangeView({ change }: { change: DnsChange }) {
 
 const Warning = () => <svg className="warning" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 22 20.5H2z" /><path d="M12 10v4.5M12 17.4v.1" /></svg>;
 
+const describe = (change: DnsChange) => { const { type, name } = change.kind === "add" ? change.after : change.before; return `${type} ${name}`; };
+
 function Review({ zone, draft, onClose }: { zone: ZoneInfo; draft: DnsChange[]; onClose(): void }) {
   const [error, setError] = useState<string | null>(null);
   // What's on screen is what gets applied, even if an agent adds to the draft meanwhile.
@@ -244,18 +246,27 @@ function Review({ zone, draft, onClose }: { zone: ZoneInfo; draft: DnsChange[]; 
     setError(null);
     try {
       await call("applyDns", { zoneId: zone.id, reviewed: still.map(({ id }) => id) });
+      toast(`Applied ${still.length} ${still.length === 1 ? "change" : "changes"}`);
       onClose();
     } catch (problem) {
       setError(messageOf(problem));
     }
   };
-  const drop = (changeId: string) => attempt(() => call("discardDns", { zoneId: zone.id, changeId })).then((ok) => { if (ok && draft.length === 1) onClose(); });
+  const drop = async (changeId: string) => {
+    setError(null);
+    try {
+      await call("discardDns", { zoneId: zone.id, changeId });
+      if (draft.length === 1) onClose();
+    } catch (problem) {
+      setError(messageOf(problem));
+    }
+  };
   return (
     <Dialog title={`Review changes to ${zone.name}`} onClose={onClose} wide>
       {risky > 0 && <p className="risk-count"><Warning />{risky === 1 ? "1 change has a warning." : `${risky} changes have warnings.`} Read {risky === 1 ? "it" : "them"} before you apply.</p>}
       <ul className="review">{still.map((change) => (
         <li key={change.id}>
-          <header><b>{{ add: "Add", edit: "Change", delete: "Delete" }[change.kind]}</b>{change.by && <span>Drafted by {change.by}</span>}<Button kind="quiet" onClick={() => drop(change.id)}>Remove from draft</Button></header>
+          <header><b>{{ add: "Add", edit: "Change", delete: "Delete" }[change.kind]}</b>{change.by && <span>Drafted by {change.by}</span>}<Button kind="quiet" aria-label={`Remove from draft: ${describe(change)}`} onClick={() => drop(change.id)}>Remove from draft</Button></header>
           <ChangeView change={change} />
           {change.risks.map((risk) => <p key={risk} className="risk"><Warning /><span><b>Warning.</b> {risk}</span></p>)}
         </li>

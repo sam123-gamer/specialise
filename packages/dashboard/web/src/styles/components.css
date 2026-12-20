@@ -1,22 +1,21 @@
 /* Buttons: blue pill for the main action, white pill for the rest */
 .button,.picker{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:7px 16px;border:1px solid var(--line);border-radius:var(--pill);background:var(--card);color:var(--ink);font-size:14px;line-height:1.29;text-decoration:none;white-space:nowrap;cursor:pointer;transition:transform .12s ease-out,background-color .2s var(--ease),border-color .2s var(--ease)}
-.button:hover:not(:disabled),.picker:hover:not(:disabled){border-color:var(--edge);text-decoration:none}
-.button:active:not(:disabled),.picker:active:not(:disabled){transform:scale(.96)}
+.button:hover:not(:disabled,[aria-disabled=true]),.picker:hover:not(:disabled,[aria-disabled=true]){border-color:var(--edge);text-decoration:none}
+.button:active:not(:disabled,[aria-disabled=true]),.picker:active:not(:disabled,[aria-disabled=true]){transform:scale(.96)}
 .button.solid{background:var(--blue);border-color:var(--blue);color:var(--on-blue)}
-.button.solid:hover:not(:disabled){background:var(--focus);border-color:var(--focus);color:var(--on-blue)}
-:root[data-theme=dark] .button.solid:hover:not(:disabled){background:#1a82ea;border-color:#1a82ea}
+.button.solid:hover:not(:disabled,[aria-disabled=true]){background:var(--blue-hover);border-color:var(--blue-hover);color:var(--on-blue)}
 .button.quiet{background:transparent;border-color:transparent;color:var(--link);padding-inline:10px}
-.button.quiet:hover:not(:disabled){background:var(--tint)}
+.button.quiet:hover:not(:disabled,[aria-disabled=true]){background:var(--tint)}
 .button.danger{color:var(--bad)}
-.button.danger:hover:not(:disabled){background:var(--bad-tint);border-color:transparent}
-.button:disabled,.picker:disabled{opacity:.42;cursor:default}
+.button.danger:hover:not(:disabled,[aria-disabled=true]){background:var(--bad-tint);border-color:transparent}
+.button:disabled,.button[aria-disabled=true],.picker:disabled{opacity:.42;cursor:default}
 .button[aria-busy=true]{cursor:progress}
 .text-button{border:0;background:none;padding:0;color:var(--link);cursor:pointer}
 .text-button:hover{text-decoration:underline;text-underline-offset:3px}
 .actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 
 /* Fields */
-input:not([type=radio],[type=checkbox]),select,textarea{width:100%;min-height:38px;padding:8px 12px;background:var(--card);border:1px solid var(--edge);border-radius:var(--radius-m);transition:border-color .2s var(--ease),box-shadow .2s var(--ease)}
+input:not([type=radio],[type=checkbox]),select,textarea{width:100%;min-height:38px;padding:8px 12px;background:var(--card);border:1px solid var(--field);border-radius:var(--radius-m);transition:border-color .2s var(--ease),box-shadow .2s var(--ease)}
 input:not([type=radio],[type=checkbox]):focus,select:focus,textarea:focus{outline:none;border-color:var(--focus);box-shadow:0 0 0 3px var(--tint)}
 input[type=search]{border-radius:var(--pill);padding-inline:16px}
 textarea{resize:vertical}
@@ -38,7 +37,7 @@ input:disabled,select:disabled,textarea:disabled{opacity:.5}
 .check input{width:18px;height:18px;accent-color:var(--blue)}
 .checks{border:0;padding:0;display:flex;flex-wrap:wrap;gap:6px 16px}
 .checks legend{margin-bottom:8px}
-.switch{flex:none;width:42px;height:26px;border-radius:var(--pill);border:0;background:color-mix(in srgb,var(--ink) 22%,transparent);padding:2px;cursor:pointer;transition:background-color .25s var(--ease)}
+.switch{flex:none;width:42px;height:26px;border-radius:var(--pill);border:0;background:color-mix(in srgb,var(--ink) 52%,transparent);padding:2px;cursor:pointer;transition:background-color .25s var(--ease)}
 .switch i{display:block;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:translate .25s var(--spring)}
 .switch[aria-checked=true]{background:var(--blue)}
 .switch[aria-checked=true] i{translate:16px}
@@ -95,7 +94,7 @@ a.row:hover{background:var(--raise);text-decoration:none}
 .diff pre{padding:8px 0;white-space:pre;overflow-wrap:normal;width:max-content;min-width:100%}
 .diff span{display:block;padding:0 14px}
 .diff .added{background:var(--added)}
-.diff .removed{background:var(--removed);color:var(--soft)}
+.diff .removed{background:var(--removed)}
 .diff .place{color:var(--soft)}
 .diff .button{margin:0 4px 6px}
 .command{background:var(--well);border-radius:var(--radius-m);padding:10px 14px;user-select:all;width:fit-content;max-width:100%;overflow:auto}
@@ -126,16 +125,31 @@ dialog::backdrop{background:var(--scrim);backdrop-filter:blur(6px)}
 .toast{display:flex;align-items:center;gap:12px;max-width:440px;background:var(--solid);color:var(--on-solid);border-radius:var(--radius);padding:10px 10px 10px 20px;box-shadow:0 12px 40px rgba(0,0,0,.24)}
 .toast.bad::before{content:"";flex:none;width:10px;height:10px;border-radius:2px;background:#ff453a}
 .toast .button.quiet{color:inherit;opacity:.8}
-.toast .button.quiet:hover:not(:disabled){background:color-mix(in srgb,var(--on-solid) 14%,transparent);opacity:1}
+.toast .button.quiet:hover:not(:disabled,[aria-disabled=true]){background:color-mix(in srgb,var(--on-solid) 14%,transparent);opacity:1}
 
 @media (max-width:800px){
   .row{flex-wrap:wrap;gap:4px 12px;padding-inline:16px}
   .row>b{flex:1 1 60%}
-  .row>span:not(.actions){flex-basis:100%;padding-left:22px}
+  .row>span:not(.actions){flex-basis:100%}
+  .row:has(>.lamp)>span:not(.actions),.row:has(>.lamp)>time{padding-left:22px}
   .row>.number{flex-basis:auto}
-  .row>time{padding-left:22px}
-  .row>.actions{margin-left:22px}
+  .row>.actions{margin-left:-11px}
+  .row:has(>.lamp)>.actions{margin-left:11px}
   .inline-form>.button,.inline-form>.actions{margin-top:0}
   .pair{grid-template-columns:minmax(0,1fr)}
   .empty{padding:36px 22px}
 }
+
+/* When the system chooses the colours, say which thing is on or current with outlines instead. */
+@media (forced-colors:active){
+  .switch{border:1px solid ButtonText}
+  .switch i{border:1px solid ButtonText;background:ButtonText}
+  .switch[aria-checked=true]{background:Highlight;forced-color-adjust:none}
+  .switch[aria-checked=true] i{background:HighlightText}
+  [aria-current],[aria-selected=true],.choice input:checked+span{outline:2px solid Highlight;outline-offset:-2px}
+  input:focus,select:focus,textarea:focus{outline:2px solid Highlight!important}
+  .lamp.good,.lamp.ask,.lamp.bad{background:CanvasText;forced-color-adjust:none}
+}
+
+/* Fingers need more room than a mouse. */
+@media (pointer:coarse){.button,.picker,.select select,.task-options select,.task-options .picker{min-height:44px}}

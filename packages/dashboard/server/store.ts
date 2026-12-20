@@ -39,14 +39,21 @@ export class Store {
   /** Counts what happened before these totals were kept. Runs once. */
   #countPast(): void {
     if (this.setting("counted", false)) return;
-    this.#db.exec(`
-      INSERT INTO runs (day, status) SELECT date(body->>'at', 'localtime'), body->>'status' FROM events
-        WHERE body->>'type' = 'run_finished' AND body->>'agent' IS NULL;
-      INSERT INTO usage SELECT date(body->>'at', 'localtime') AS day,
-          sum((body->>'$.usage.input') + (body->>'$.usage.cacheRead') + (body->>'$.usage.cacheWrite')), sum(body->>'$.usage.output')
-        FROM events WHERE body->>'type' = 'model_answered' AND body->>'usage' IS NOT NULL GROUP BY day;
-    `);
-    this.saveSetting("counted", true);
+    this.#db.exec("BEGIN");
+    try {
+      this.#db.exec(`
+        INSERT INTO runs (day, status) SELECT date(body->>'at', 'localtime'), body->>'status' FROM events
+          WHERE body->>'type' = 'run_finished' AND body->>'agent' IS NULL;
+        INSERT INTO usage SELECT date(body->>'at', 'localtime') AS day,
+            coalesce(sum((body->>'$.usage.input') + (body->>'$.usage.cacheRead') + (body->>'$.usage.cacheWrite')), 0), coalesce(sum(body->>'$.usage.output'), 0)
+          FROM events WHERE body->>'type' = 'model_answered' AND body->>'usage' IS NOT NULL GROUP BY day;
+      `);
+      this.saveSetting("counted", true);
+      this.#db.exec("COMMIT");
+    } catch (error) {
+      this.#db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   /** Daily totals. They stay when a chat is deleted. */

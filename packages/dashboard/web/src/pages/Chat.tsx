@@ -19,6 +19,8 @@ export function ChatPage({ id }: { id: string }) {
   const scroller = useRef<HTMLDivElement>(null);
   const dock = useRef<HTMLElement>(null);
   const following = useRef(true);
+  /** Counts undos, because the files change without the chat itself changing. */
+  const [undone, setUndone] = useState(0);
   const [side, setSide] = useState(() => innerWidth > 1180);
 
   useEffect(() => {
@@ -30,7 +32,10 @@ export function ChatPage({ id }: { id: string }) {
   useEffect(() => {
     const [box, foot] = [scroller.current, dock.current];
     if (!box || !foot) return;
-    const watch = new ResizeObserver(() => { if (following.current) box.scrollTop = box.scrollHeight; });
+    const watch = new ResizeObserver(() => {
+      box.style.scrollPaddingBottom = `${foot.offsetHeight}px`; // So a focused step never hides behind the composer.
+      if (following.current) box.scrollTop = box.scrollHeight;
+    });
     watch.observe(foot);
     watch.observe(box);
     return () => watch.disconnect();
@@ -52,7 +57,7 @@ export function ChatPage({ id }: { id: string }) {
         </div>
         <div className="actions">
           {running && chat.abilities.pause && <Button onClick={() => attempt(() => call(paused ? "resume" : "pause", { id }))}>{paused ? "Carry on" : "Pause"}</Button>}
-          {!running && chat.abilities.undo && changed && <Button onClick={() => attempt(() => call("undo", { id }))}>Undo file changes</Button>}
+          {!running && chat.abilities.undo && changed && <Button onClick={() => attempt(() => call("undo", { id })).then(() => setUndone((n) => n + 1))}>Undo file changes</Button>}
           <Button aria-pressed={side} onClick={() => setSide(!side)}>{side ? "Hide files" : "Show files"}</Button>
           {!running && <DeleteChat id={id} />}
         </div>
@@ -72,14 +77,14 @@ export function ChatPage({ id }: { id: string }) {
           </div>
         </footer>
       </div>
-      {side && <Side chat={chat} asked={asked.length > 0} onClose={() => setSide(false)} />}
+      {side && <Side chat={chat} undone={undone} asked={asked.length > 0} onClose={() => setSide(false)} />}
     </div>
   );
 }
 
 function DeleteChat({ id }: { id: string }) {
   const [sure, setSure] = useState(false);
-  if (!sure) return <Button kind="quiet" onClick={() => setSure(true)}>Delete</Button>;
+  if (!sure) return <Button kind="danger" onClick={() => setSure(true)}>Delete</Button>;
   return <><Button kind="danger" onClick={async () => { if (await attempt(() => call("deleteChat", { id }), "Deleted the chat")) go("/"); }}>Delete for good</Button><Button kind="quiet" onClick={() => setSure(false)}>Keep</Button></>;
 }
 
@@ -171,28 +176,28 @@ function Composer({ chat }: { chat: Chat }) {
         {chat.abilities.model
           ? <ModelPicker value={chat} disabled={running} onPick={(provider, model) => attempt(() => call("setModel", { id: chat.id, provider, model }))} />
           : <span className="hint">Uses its own model settings</span>}
-        {running && <Button kind="danger" onClick={() => attempt(() => call("stop", { id: chat.id }))}>Stop</Button>}
+        {running && <Button onClick={() => attempt(() => call("stop", { id: chat.id }))}>Stop</Button>}
         <Button kind="solid" disabled={text.trim() === "" || blocked} onClick={send}>{running ? "Guide" : "Send"}</Button>
       </div>
     </div>
   );
 }
 
-function Side({ chat, asked, onClose }: { chat: Chat; asked: boolean; onClose(): void }) {
+function Side({ chat, undone, asked, onClose }: { chat: Chat; undone: number; asked: boolean; onClose(): void }) {
   const [tab, setTab] = useState<"changes" | "files">("changes");
   return (
     <aside className="side" aria-label="Project">
       {asked && <div className="side-asks"><p>A question is waiting for you</p><Button kind="solid" onClick={onClose}>See it</Button></div>}
       <Choice label="Show" value={tab} options={[["changes", "Changes"], ["files", "Files"]]} onChange={setTab} />
-      {tab === "changes" ? <Changes chat={chat} /> : <Files folder={chat.folder} />}
+      {tab === "changes" ? <Changes chat={chat} undone={undone} /> : <Files folder={chat.folder} />}
     </aside>
   );
 }
 
-function Changes({ chat }: { chat: Chat }) {
+function Changes({ chat, undone }: { chat: Chat; undone: number }) {
   const query = useQuery("changes", { folder: chat.folder });
   const { reload } = query;
-  useEffect(() => { void reload(); }, [chat.doing, chat.status, reload]);
+  useEffect(() => { void reload(); }, [chat.doing, chat.status, undone, reload]);
   if (!query.data) return <Waiting {...query} what="changes" />;
   const { branch, changes } = query.data;
   if (branch === null) return <p className="quiet-text">This folder isn't using Git, so there's nothing to compare with.</p>;

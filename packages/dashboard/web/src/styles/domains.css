@@ -10,12 +10,13 @@
 .connect-intro .button{min-height:44px;padding:11px 24px;font-size:16px}
 
 /* The list */
-.zone-cards,.project-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:16px}
+.zone-cards,.project-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:20px}
 .zone-cards>li,.project-cards>li{display:grid;min-width:0}
 .zone-card,.project-card{display:flex;flex-direction:column;color:inherit;transition:border-color .2s var(--ease),transform .12s ease-out}
 .zone-card:hover,.project-card:hover{border-color:var(--edge);text-decoration:none}
 .zone-card:active,.project-card:active{transform:scale(.99)}
-.zone-card b{font-size:24px;line-height:1.17;letter-spacing:-.02em;overflow-wrap:anywhere;text-wrap:balance}
+.zone-top{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}
+.zone-card b{font-size:21px;line-height:1.19;letter-spacing:-.02em;overflow-wrap:anywhere;text-wrap:balance}
 .zone-state{display:flex;align-items:center;gap:8px;margin:10px 0 22px;color:var(--soft)}
 .zone-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;margin-top:auto;padding-top:14px;border-top:1px solid var(--line);color:var(--soft);font-size:13.5px;min-height:40px}
 .zone-foot>span{overflow-wrap:anywhere}
@@ -53,14 +54,13 @@
 .records>.quiet-text{padding:22px 20px}
 .records tr.delete :is(.name,.name span,.content,.fact){text-decoration:line-through;color:var(--soft)}
 .records tr:is(.edit,.delete){background:var(--raise)}
-.button.remove:hover:not(:disabled){color:var(--bad);background:var(--bad-tint)}
+.button.remove:hover:not(:disabled,[aria-disabled=true]){color:var(--bad);background:var(--bad-tint)}
 /* With a mouse, the row under it speaks up. Fingers and keyboards get the full colour from the start. */
 @media (hover:hover) and (pointer:fine){
   .records tbody tr{transition:background-color .15s var(--ease)}
   .records tbody tr:hover{background:var(--raise)}
   .records tr:not(:hover,:focus-within) .button.quiet{color:var(--soft)}
 }
-@media (pointer:coarse){.records .button.quiet{min-height:44px}}
 @container (max-width:760px){
   .records table,.records tbody{display:block}
   .records thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
@@ -114,3 +114,6 @@
 .past .entry[open]>summary::before{rotate:45deg}
 .past .change{margin:0 20px 10px}
 .app-row>span:nth-child(2){flex:0 0 90px}
+
+/* Applying stays in reach however long the list of changes is. */
+dialog:has(.review) .dialog-body>.actions{position:sticky;bottom:0;margin:0 -26px -26px;padding:14px 26px 20px;background:var(--card);border-top:1px solid var(--line)}

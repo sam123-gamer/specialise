@@ -188,15 +188,18 @@ export function useTranscript(chatId: string): { transcript: Transcript | null; 
 
 const pathListeners = new Set<() => void>();
 export function go(path: string): void {
-  if (path !== location.pathname) history.pushState(null, "", path);
+  if (path !== location.pathname + location.search) history.pushState(null, "", path);
   arrive();
 }
 function arrive(): void {
   for (const listener of pathListeners) listener();
-  document.querySelector("main")?.scrollTo(0, 0);
+  const main = document.querySelector("main");
+  main?.focus({ preventScroll: true }); // So the keyboard and screen readers start on the new page.
+  main?.scrollTo(0, 0);
+  scrollTo(0, 0); // On very short screens the whole window scrolls instead.
 }
 addEventListener("popstate", arrive);
 export const usePath = (): string[] => useSyncExternalStore(
   (listener) => { pathListeners.add(listener); return () => void pathListeners.delete(listener); },
-  () => location.pathname,
-).split("/").filter(Boolean).map(decodeURIComponent);
+  () => location.pathname + location.search,
+).replace(/\?.*/s, "").split("/").filter(Boolean).map(decodeURIComponent);

@@ -1,6 +1,7 @@
 /** Small pieces used on every page. */
 import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type MouseEvent, type ReactNode } from "react";
 import type { Chat } from "../../shared/types.ts";
+import { keepPlace } from "./focus.ts";
 import { go } from "./state.ts";
 
 export function Link({ to, children, ...rest }: { to: string; children: ReactNode; className?: string; "aria-current"?: "page" | undefined }) {
@@ -13,21 +14,31 @@ export function Link({ to, children, ...rest }: { to: string; children: ReactNod
 }
 
 /** A button that shows when its work is under way, and can't be pressed twice. */
-export function Button({ kind = "plain", busy, children, onClick, ...rest }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onClick"> & {
+export function Button({ kind = "plain", busy, hold, children, onClick, ...rest }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onClick"> & {
   kind?: "solid" | "plain" | "quiet" | "danger"; busy?: boolean; onClick?(): unknown;
+  /** Ignores presses for now, but keeps the keyboard on it, which `disabled` wouldn't. */
+  hold?: boolean;
 }) {
   const [working, setWorking] = useState(false);
   const here = useRef(true);
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
+  const button = useRef<HTMLButtonElement>(null);
   const press = async () => {
+    const held = document.activeElement === button.current;
     const result = onClick?.();
+    if (held) void Promise.resolve(result).finally(() => keepPlace(button.current)).catch(() => {});
     if (!(result instanceof Promise)) return;
     setWorking(true);
     await result.finally(() => { if (here.current) setWorking(false); });
   };
   const waiting = busy || working;
+  const still = waiting || hold;
   return (
-    <button type="button" className={`button ${kind}`} {...rest} disabled={rest.disabled || waiting} aria-busy={waiting || undefined} {...(onClick ? { onClick: () => void press() } : {})}>
+    <button type="button" ref={button} className={`button ${kind}`} {...rest} aria-disabled={still || undefined} aria-busy={waiting || undefined}
+      onClick={(event) => {
+        if (still) event.preventDefault(); // Also stops a form being sent twice.
+        else if (onClick) void press();
+      }}>
       {children}
     </button>
   );
@@ -93,6 +104,7 @@ export function Switch({ on, label, onChange }: { on: boolean; label: string; on
 export function Dialog({ title, onClose, children, wide }: { title: string; onClose(): void; children: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
+  const [opener] = useState(() => document.activeElement); // Read now, before anything inside takes the keyboard.
   useEffect(() => {
     const dialog = ref.current;
     if (dialog && !dialog.open) {
@@ -100,8 +112,12 @@ export function Dialog({ title, onClose, children, wide }: { title: string; onCl
       // Opening moves the keyboard to the Close button, which is rarely what anyone wants first.
       (dialog.querySelector<HTMLElement>("[data-first]") ?? dialog.querySelector<HTMLElement>("input:not([type=radio]), select, textarea"))?.focus();
     }
-    return () => dialog?.close();
-  }, []);
+    return () => {
+      dialog?.close();
+      if (opener instanceof HTMLElement && opener.isConnected && opener !== document.body) opener.focus();
+      keepPlace(opener);
+    };
+  }, [opener]);
   return (
     <dialog ref={ref} aria-labelledby={id} className={wide ? "wide" : ""} onCancel={(event) => { event.preventDefault(); onClose(); }}
       onMouseDown={(event) => { if (event.target === ref.current) onClose(); }}>
@@ -134,10 +150,10 @@ export function Empty({ title, children }: { title: string; children?: ReactNode
   return <div className="empty"><h2>{title}</h2>{children}</div>;
 }
 
-export function Page({ title, lead, actions, children }: { title: string; lead?: ReactNode; actions?: ReactNode; children: ReactNode }) {
+export function Page({ title, lead, back, actions, children }: { title: string; back?: ReactNode; lead?: ReactNode; actions?: ReactNode; children: ReactNode }) {
   return (
     <div className="page">
-      <header className="page-head"><div><h1>{title}</h1>{lead && <p>{lead}</p>}</div>{actions && <div className="actions">{actions}</div>}</header>
+      <header className="page-head"><div>{back}<h1>{title}</h1>{lead && <p>{lead}</p>}</div>{actions && <div className="actions">{actions}</div>}</header>
       {children}
     </div>
   );

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { grow, holds, lean, overlap, radius, step, tuck, wraps } from "../web/src/cursor.ts";
+import { grow, holds, overlap, radius, step, tuck, wraps } from "../web/src/cursor.ts";
 
 const box = { x: 10, y: 20, w: 100, h: 40 };
 
@@ -33,12 +33,6 @@ test("a box knows what's inside it, and grows evenly", () => {
   assert.equal(holds(box, 10, 60), true);
   assert.equal(holds(box, 9, 30), false);
   assert.equal(holds(grow(box, 2), 9, 30), true);
-});
-
-test("the glow leans towards the mouse by two pixels at most", () => {
-  assert.deepEqual(lean(box, 60, 40), [0, 0]);
-  assert.deepEqual(lean(box, 110, 20), [2, -2]);
-  assert.deepEqual(lean(box, 900, 40), [2, 0]);
 });
 
 test("easing covers the same ground at any frame rate", () => {

@@ -8,7 +8,7 @@ export interface Box { x: number; y: number; w: number; h: number }
 /** Top left, top right, bottom right, bottom left. */
 export type Corners = [number, number, number, number];
 
-/** Small things are wrapped and the ring steps aside. Big ones get a fainter glow, and the ring stays. */
+/** Small things are wrapped and the ring shrinks to a dot. Big ones get a fainter glow, and the ring stays. */
 export const wraps = ({ w, h }: Box): boolean => w <= 280 && h <= 64;
 
 export const holds = ({ x, y, w, h }: Box, px: number, py: number): boolean => px >= x && px <= x + w && py >= y && py <= y + h;
@@ -40,14 +40,9 @@ export function tuck(box: Box, corners: Corners, outer: Box, outerCorners: Corne
 /** How far to move towards a target in `ms`, the same at any frame rate. */
 export const step = (ms: number, tau: number): number => 1 - Math.exp(-ms / tau);
 
-/** A couple of pixels towards the mouse, from the middle of a box. */
-export const lean = ({ x, y, w, h }: Box, px: number, py: number): [number, number] => {
-  const side = (at: number, size: number) => Math.max(-1, Math.min(1, (at / (size || 1)) * 2 - 1)) * 2;
-  return [side(px - x, w), side(py - y, h)];
-};
-
 const RING = 18;
-const CONTROLS = "a[href], button, summary, select, label, [role=button], [role=tab], [role=option], [role=menuitem], [role=switch], input[type=checkbox], input[type=radio], input[type=button], input[type=submit], input[type=file], input[type=range], input[type=color]";
+const DOT = 8;
+const CONTROLS = "a[href], tr.opens, button, summary, select, label, [role=button], [role=tab], [role=option], [role=menuitem], [role=switch], input[type=checkbox], input[type=radio], input[type=button], input[type=submit], input[type=file], input[type=range], input[type=color]";
 const FIELDS = "input, textarea, [contenteditable]:not([contenteditable=false])";
 /** Reading text, where a bar makes selecting easier than a ring. */
 const PROSE = "p, pre, code, blockquote";
@@ -55,7 +50,7 @@ const PROSE = "p, pre, code, blockquote";
 type Over =
   | { kind: "plain" | "native" }
   | { kind: "text"; height: number }
-  | { kind: "control"; on: HTMLElement; shape: HTMLElement; box: Box; corners: Corners };
+  | { kind: "control"; on: HTMLElement; shape: HTMLElement; box: Box; corners: Corners; covered: boolean };
 
 /** Shapes the pointer to whatever is under it. Returns a way to stop. */
 export function startCursor(): () => void {
@@ -91,6 +86,7 @@ function run(): () => void {
 
   let x = 0, y = 0;
   let on = false; // Ours is showing and the native one is hidden.
+  let resting = false; // Someone is typing, so neither pointer shows until the mouse moves.
   let held = false; // A mouse button is down.
   let over: Over = { kind: "plain" };
   let stale = false; // Something moved, so look again at what's under the mouse.
@@ -98,8 +94,7 @@ function run(): () => void {
   let under: Element | null = null;
   let bars = { x: Infinity, y: Infinity }; // Where the scrollbars under the mouse begin.
   let frame = 0, last = 0;
-  let leanX = 0, leanY = 0;
-  const bit = { w: RING, h: RING, alpha: 1, press: 1 };
+  const bit = { w: RING, h: RING, press: 1 };
   const spot = { x: 0, y: 0, w: RING, h: RING, r: [RING / 2, RING / 2, RING / 2, RING / 2] as Corners, alpha: 0 };
   const listening = new AbortController();
 
@@ -115,16 +110,20 @@ function run(): () => void {
   };
   const hide = () => {
     root.classList.remove("own-pointer");
+    resting = false;
+    vanish();
+  };
+  const vanish = () => {
     on = false;
     cancelAnimationFrame(frame);
-    frame = 0;
+    frame = last = 0;
     if (layer.matches(":popover-open")) layer.hidePopover();
   };
   const settle = (ms = 500) => { settling = Math.max(settling, performance.now() + ms); stale = true; wake(); };
 
   const draw = safely((now: number) => {
     frame = 0;
-    const gap = Math.min(now - last, 50) || 16;
+    const gap = last ? Math.min(now - last, 50) : 16; // After a rest there's no last frame to count from.
     last = now;
     if (stale) {
       stale = false;
@@ -134,19 +133,19 @@ function run(): () => void {
     const instant = still.matches;
     const quick = instant ? 1 : step(gap, 28);
     const ease = instant ? 1 : step(gap, 38);
-    const target = over.kind === "control" && (!held || holds(grow(over.box, 8), x, y)) ? over : null;
+    const target = over.kind === "control" && !over.covered && (!held || holds(grow(over.box, 8), x, y)) ? over : null;
     const wrap = target !== null && wraps(target.box);
 
     // The ring. Its place is exact; only its shape is eased.
     const text = over.kind === "text" ? over.height : 0;
-    bit.w += ((text ? 3 : RING) - bit.w) * ease;
-    bit.h += ((text || RING) - bit.h) * ease;
-    // Coming back it's whole at once, so there's always one clear pointer.
-    bit.alpha = wrap ? bit.alpha + (0 - bit.alpha) * quick : 1;
+    const wide = text ? 3 : wrap ? DOT : RING;
+    const high = text || wide;
+    bit.w += (wide - bit.w) * ease;
+    bit.h += (high - bit.h) * ease;
+    ring.className = wide < RING ? "sharp" : "";
     bit.press += ((held ? 0.82 : 1) - bit.press) * quick;
     ring.style.width = `${bit.w.toFixed(2)}px`;
     ring.style.height = `${bit.h.toFixed(2)}px`;
-    ring.style.opacity = bit.alpha.toFixed(3);
     ring.style.transform = `translate3d(${x - bit.w / 2}px,${y - bit.h / 2}px,0) scale(${bit.press.toFixed(3)})`;
 
     // The glow. With nothing to settle on, it folds back into the ring.
@@ -164,23 +163,20 @@ function run(): () => void {
     for (const side of ["x", "y", "w", "h"] as const) spot[side] += (goal[side] - spot[side]) * ease;
     spot.r = spot.r.map((r, i) => r + ((corners[i] ?? 0) - r) * ease) as Corners;
     spot.alpha += (alpha - spot.alpha) * quick;
-    // With the ring gone, a slight lean shows the mouse still moving.
-    const [wantX, wantY] = wrap && !instant ? lean(goal, x, y) : [0, 0];
-    leanX += (wantX - leanX) * ease;
-    leanY += (wantY - leanY) * ease;
     glow.style.width = `${spot.w.toFixed(2)}px`;
     glow.style.height = `${spot.h.toFixed(2)}px`;
     glow.style.borderRadius = spot.r.map((r) => `${r.toFixed(2)}px`).join(" ");
     glow.style.opacity = spot.alpha.toFixed(3);
-    glow.style.transform = `translate3d(${(spot.x + leanX).toFixed(2)}px,${(spot.y + leanY).toFixed(2)}px,0) scale(${wrap ? (1 - (1 - bit.press) * 0.2).toFixed(3) : 1})`;
+    glow.style.transform = `translate3d(${spot.x.toFixed(2)}px,${spot.y.toFixed(2)}px,0) scale(${wrap ? (1 - (1 - bit.press) * 0.2).toFixed(3) : 1})`;
 
     root.classList.add("own-pointer"); // Only now that ours is drawn.
 
-    const moving = Math.abs(bit.w - (text ? 3 : RING)) + Math.abs(bit.h - (text || RING)) + Math.abs(bit.press - (held ? 0.82 : 1)) * 10
-      + Math.abs(goal.x - spot.x) + Math.abs(goal.y - spot.y) + Math.abs(goal.w - spot.w) + Math.abs(goal.h - spot.h) + Math.abs(wantX - leanX) + Math.abs(wantY - leanY) > 0.2
-      || Math.abs(alpha - spot.alpha) > 0.01 || (wrap && bit.alpha > 0.01);
+    const moving = Math.abs(bit.w - wide) + Math.abs(bit.h - high) + Math.abs(bit.press - (held ? 0.82 : 1)) * 10
+      + Math.abs(goal.x - spot.x) + Math.abs(goal.y - spot.y) + Math.abs(goal.w - spot.w) + Math.abs(goal.h - spot.h) > 0.2
+      || Math.abs(alpha - spot.alpha) > 0.01;
     if (now < settling) stale = true;
     if (moving || stale) wake();
+    else last = 0;
   });
 
   const see = (el: Element) => {
@@ -203,21 +199,23 @@ function run(): () => void {
   };
 
   const move = safely((event: PointerEvent) => {
-    if (event.pointerType !== "mouse" || !document.hasFocus()) { if (on) hide(); return; }
+    if (event.pointerType !== "mouse" || !document.hasFocus()) { hide(); return; }
+    // Browsers repeat the last position when the page changes underneath. That isn't the mouse moving.
+    if (resting && event.clientX === x && event.clientY === y) return;
     x = event.clientX;
     y = event.clientY;
     held = event.buttons !== 0;
     if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) { hide(); return; } // Dragging past the edge.
     const target = event.target instanceof Element ? event.target : null;
     if (!on) {
-      if (!target || held) return;
+      if (!target || (held && !resting)) return;
       see(target);
-      if (over.kind === "native") return;
+      if (over.kind === "native") { hide(); return; }
       on = true;
+      resting = false;
       spot.alpha = 0;
       bit.w = bit.h = RING;
-      bit.alpha = bit.press = 1;
-      last = performance.now();
+      bit.press = 1;
       raise();
     } else if (!held && target && (target !== under || x >= bars.x || y >= bars.y || (over.kind === "control" && !holds(over.box, x, y)))) look(target);
     under = target;
@@ -231,6 +229,8 @@ function run(): () => void {
     if (event.target instanceof Element && event.target.closest("select")) hide();
     wake();
   });
+  // As macOS does. The native pointer stays hidden too, so there's none in the way of the words.
+  const type = safely(() => { if (on && !held) { vanish(); resting = true; } });
   const lift = safely(() => { held = false; settle(); });
   const changed = safely((records: MutationRecord[]) => {
     if (!on) return;
@@ -253,6 +253,7 @@ function run(): () => void {
   addEventListener("pointerover", move, early);
   addEventListener("pointerdown", press, early);
   addEventListener("pointerup", lift, early);
+  addEventListener("beforeinput", type, early);
   addEventListener("pointercancel", hide, early); // Dragging a link hands over to the system.
   addEventListener("dragstart", hide, early);
   addEventListener("contextmenu", (event) => { if (!event.defaultPrevented) hide(); }, { signal });
@@ -312,7 +313,7 @@ function read(el: Element, x: number, y: number, before: Extract<Over, { kind: "
 
 const tall = (el: Element) => Math.min(30, Math.max(16, Math.round((Number.parseFloat(getComputedStyle(el).fontSize) || 15) * 1.35)));
 
-function measure(on: HTMLElement, x: number, y: number, known: HTMLElement | null): { shape: HTMLElement; box: Box; corners: Corners } {
+function measure(on: HTMLElement, x: number, y: number, known: HTMLElement | null): { shape: HTMLElement; box: Box; corners: Corners; covered: boolean } {
   const whole = boxOf(on.getBoundingClientRect());
   const css = getComputedStyle(on);
   // A link that wraps is two pieces. Take the one under the mouse.
@@ -323,6 +324,7 @@ function measure(on: HTMLElement, x: number, y: number, known: HTMLElement | nul
     return Math.abs(own.width - whole.w) < 3 && Math.abs(own.height - whole.h) < 3 && Number.parseFloat(getComputedStyle(part).borderTopLeftRadius) > 0;
   }) ?? on);
   let corners = cornersOf(shape, box);
+  let seen = box;
   if (wraps(box)) {
     const bare = corners[0] === 0;
     if (bare) corners = [6, 6, 6, 6];
@@ -337,8 +339,18 @@ function measure(on: HTMLElement, x: number, y: number, known: HTMLElement | nul
       const edge = boxOf(outer.getBoundingClientRect());
       corners = tuck(box, corners, edge, cornersOf(outer, edge));
       box = overlap(box, edge);
+      seen = overlap(seen, edge);
     }
     if (position === "fixed") break;
   }
-  return { shape, box, corners };
+  return { shape, box, corners, covered: isCovered(on, seen) };
+}
+
+/** Whether something else, such as a bar that stays put while the page scrolls, lies over part of this. */
+function isCovered(on: HTMLElement, { x, y, w, h }: Box): boolean {
+  if (w < 4 || h < 4) return true;
+  return [0.08, 0.29, 0.5, 0.71, 0.92].some((across) => [y + 2, y + h - 2].some((down) => {
+    const top = document.elementFromPoint(x + w * across, down);
+    return top !== null && !on.contains(top) && !top.contains(on);
+  }));
 }

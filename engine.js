@@ -30,7 +30,8 @@
   }
   const kick = () => { if (!running) { running = true; last = performance.now(); requestAnimationFrame(frame); } };
 
-  /* ---------- sparks, sawdust, paint drips ---------- */
+  /* ---------- sparks and dust ---------- */
+  const DUST = ['#1d1d1f', '#86868b', '#0071e3'];
   let cw = 0, ch = 0;
   function size() { const r = Math.min(2, devicePixelRatio || 1); cw = innerWidth; ch = innerHeight; canvas.width = cw * r; canvas.height = ch * r; g2.setTransform(r, 0, 0, r, 0, 0); }
   function burst(x, y, n, o = {}) {
@@ -90,7 +91,7 @@
   const logEl = $('#log');
   function report(who, text) {
     const kind = { hook: 'crane', level: 'drill', broom: 'hammer' }[who] || who, li = $(`#roster li[data-kind=${kind}]`);
-    if (li) { li.classList.add('busy'); li.style.setProperty('--c', (TOOLS[who] || TOOLS.hook).color); $('span', li).textContent = text; }
+    if (li) { li.classList.add('busy'); $('span', li).textContent = text; }
     note(TOOLS[who] ? TOOLS[who].name : who, text);
   }
   function rest(who) {
@@ -245,7 +246,7 @@
         drill.at(x + (Math.random() - .5) * j * 2, y + (Math.random() - .5) * j * 2, R + (Math.random() - .5) * j);
         $('.bit', drill.el).style.transform = `scaleY(${Math.cos(p * 160)})`;
         if (lv) setLv();
-        if (n++ % 3 === 0) burst(x, y, 2, { colors: ['#b5c1bd', '#d99c5c', '#12302a'], v: 170, size: 3.5, life: .7 });
+        if (n++ % 3 === 0) burst(x, y, 2, { colors: DUST, v: 170, size: 3.5, life: .7 });
       }, ease.io);
       s.style.transform = ''; el.style.transform = ''; el._tilt = 0;
       if (lv) { lv.tag.textContent = 'Level'; stopLv = true; this.wait(350).then(() => lv.leave()); }
@@ -254,17 +255,20 @@
         if (left) { const x0 = drill.x, y0 = drill.y; drill.face(false); await this.tw(170, e => drill.at(x0 + (x + 70 - x0) * e, y0 - 26 * e, R)); }
         await drill.go(x, y, left ? 130 : 240, R); q.classList.add('in'); sound.drill(.2);
         await this.tw(210, (_, p) => { q.style.transform = `rotate(${p * 720}deg)`; drill.at(x + Math.random() * 1.5, y + Math.random() * 1.5); $('.bit', drill.el).style.transform = `scaleY(${Math.cos(p * 60)})`; }, ease.lin);
-        q.style.transform = ''; burst(x, y, 5, { colors: ['#b5c1bd', '#d99c5c'], v: 140 });
+        q.style.transform = ''; burst(x, y, 5, { colors: DUST, v: 140 });
       }
       this.done(el);
     }
+
+    /* Nobody needs to do this one: the text just appears */
+    show(el) { el.style.opacity = 0; this.wip(el); return this.tw(400, e => { el.style.opacity = e; }).then(() => this.done(el)); }
 
     /* one hammer blow at a point */
     async hit(w, x, y, onHit, o = {}) {
       const B = o.base || 0; w.face(!!o.left); await w.go(x, y - 26, o.travel, B + 24);
       const y0 = w.y; await this.tw(120, e => w.at(x, y0 - 14 * e, B + 24 + 16 * e));
       const y1 = w.y; await this.tw(75, e => w.at(x, y1 + (y - y1) * e, B + 40 * (1 - e)), ease.in);
-      sound.thud(); burst(x, y, 6, { colors: ['#12302a', '#d99c5c'], v: 190, size: 3 }); onHit?.();
+      sound.thud(); burst(x, y, 6, { colors: DUST, v: 190, size: 3 }); onHit?.();
     }
 
     /* Joiner: pieces sit proud of the page until they're knocked flat */
@@ -290,7 +294,7 @@
     /* Painter: rolls one element on from left to right */
     async roll(el, w, o = {}) {
       const b = box(el); report('roller', o.say || 'Rolling paint on a button'); const s = b.h / 88 / w.scale * 1.2;
-      $('.sleeve', w.el).style.fill = '#12302a'; this.wip(el); el.style.clipPath = 'inset(0 100% 0 0)';
+      $('.sleeve', w.el).style.fill = getComputedStyle(el).borderTopColor; this.wip(el); el.style.clipPath = 'inset(0 100% 0 0)';
       const k = w.scale; w.scale = Math.min(k, k * s * 1.1); await w.go(b.x, b.cy, undefined, -90); sound.roll(.4);
       await this.tw(o.d || 420, e => { el.style.clipPath = `inset(0 ${100 - 100 * e}% 0 0)`; w.at(b.x + b.w * e, b.cy); }, ease.io);
       w.scale = k; this.done(el);
@@ -298,5 +302,5 @@
   }
 
   size(); addEventListener('resize', size);
-  window.Crew = { GLIDE, $, $$, clock, kick, ease, Job, jobs, box, burst, sound, report, rest, note, root };
+  window.Crew = { GLIDE, $, $$, clock, kick, ease, Job, jobs, box, burst, DUST, sound, report, rest, note, root };
 })();

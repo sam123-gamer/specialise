@@ -21,14 +21,14 @@
 .task-options select,.task-options .picker{appearance:none;width:auto;max-width:min(230px,100%);min-height:34px;padding:6px 32px 6px 14px;border:1px solid transparent;background:var(--well);font-size:14px;line-height:20px;text-overflow:ellipsis;cursor:pointer}
 .task-options select{field-sizing:content}
 .task-options .picker{position:relative;max-width:min(260px,100%);text-align:left}
-.task-options select:hover,.task-options .picker:hover:not(:disabled){border-color:var(--edge)}
+.task-options select:hover,.task-options .picker:hover:not(:disabled,[aria-disabled=true]){border-color:var(--edge)}
 .task-options select:focus-visible{outline:2px solid var(--focus);outline-offset:2px;box-shadow:none}
 .task-options .select::after,.task-options .picker::after{content:"";position:absolute;right:15px;top:50%;width:6px;height:6px;margin-top:-5px;border:solid var(--soft);border-width:0 1.5px 1.5px 0;rotate:45deg;pointer-events:none}
 .new-task>dialog{margin:auto} /* Not the gap that follows a hint. */
 
 /* Numbers */
 .stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px}
-.stat{display:grid;grid-template-columns:minmax(0,1fr) auto;align-content:space-between;gap:0 10px;padding:18px 20px 14px}
+.stat{display:grid;grid-template-columns:minmax(0,1fr) auto;align-content:space-between;gap:0 10px;padding:18px 24px 14px}
 .stat p{color:var(--soft);font-size:14px;line-height:1.3}
 .stat strong{display:block;font-size:30px;line-height:1.15;letter-spacing:-.024em;margin-top:4px}
 .stat>footer{grid-column:1/-1}
@@ -124,3 +124,6 @@
 
 /* Needs you */
 .question .below{margin:10px 22px 4px;font-size:14px}
+
+/* The sidebar lists chats on wider screens. */
+@media (min-width:901px){.chats-narrow{display:none}}

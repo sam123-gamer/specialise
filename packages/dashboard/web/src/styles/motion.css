@@ -7,9 +7,13 @@
 /* The adaptive pointer. It sits in the browser's top layer, so dialogs can't cover it. */
 .pointer{position:fixed;inset:0 auto auto 0;width:0;height:0;margin:0;padding:0;border:0;background:none;overflow:visible;pointer-events:none}
 .pointer i,.pointer b{position:absolute;left:0;top:0;pointer-events:none;will-change:transform}
-.pointer b{border-radius:var(--pill);background:color-mix(in srgb,var(--ink) 46%,transparent);box-shadow:0 0 0 1.5px color-mix(in srgb,var(--card) 80%,transparent)}
+.pointer b{border-radius:var(--pill);background:color-mix(in srgb,var(--ink) 58%,transparent);box-shadow:0 0 0 1.5px color-mix(in srgb,var(--card) 85%,transparent);transition:background-color .1s}
+.pointer .sharp{background:color-mix(in srgb,var(--ink) 90%,transparent);box-shadow:0 0 0 2px var(--card)}
 .pointer i{background:color-mix(in srgb,var(--faint) 24%,transparent)}
 .own-pointer,.own-pointer *{cursor:none!important}
 @media (forced-colors:active),(prefers-contrast:more),(pointer:coarse){.pointer{display:none}}
 
-@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{transition:none!important;animation:none!important}
+  progress::-webkit-progress-value{transition:none!important}
+}

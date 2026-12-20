@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { asks } from "./approvals.tsx";
 import { startCursor } from "./cursor.ts";
 import { Icon, type IconName } from "./icons.tsx";
 import { startReveal } from "./motion.ts";
@@ -31,6 +32,7 @@ export function App() {
   const main = useRef<HTMLElement>(null);
   const title = page === "chats" ? chats.find((chat) => chat.id === id)?.title ?? "Chat" : PLACES.find(({ path }) => path === page)?.name ?? "Not found";
   const open = connection !== "signed-out";
+  const newest = approvals.at(-1);
 
   useEffect(() => {
     document.title = `${approvals.length > 0 ? `(${approvals.length}) ` : ""}${title}, SPECIALISE`;
@@ -58,7 +60,7 @@ export function App() {
       {PLACES.filter((place) => place.group === group).map(({ path, name, icon }) => (
         <li key={path}>
           <Link to={`/${path}`} aria-current={page === path ? "page" : undefined}>
-            <Icon name={icon} />{name}
+            <Icon name={icon} /><span className="place-name">{name}</span>
             {path === "needs-you" && approvals.length > 0 && <b className="count">{approvals.length}<span className="unseen"> waiting</span></b>}
           </Link>
         </li>
@@ -95,7 +97,7 @@ export function App() {
       </div>
       <div className="view">
         <TopBar title={title} inChat={page === "chats"} />
-        <main id="main" tabIndex={-1} ref={main}>
+        <main id="main" tabIndex={-1} ref={main} aria-label={title}>
           {connection === "lost" && <p className="lost" role="status">Lost touch with SPECIALISE. Trying again. If it was closed, start it from the terminal and open the new link.</p>}
           {connection === "starting" ? <p className="loading page" role="status">Starting</p>
             : page === "" ? <Control />
@@ -105,10 +107,11 @@ export function App() {
             : page === "domains" ? <Domains zoneId={id} />
             : page === "deploys" ? <Deploys projectId={id} />
             : page === "rules" ? <Rules />
-            : page === "history" ? <History />
+            : page === "history" ? <History key={location.search} />
             : <div className="page"><h1>There's no page here</h1><p><Link to="/">Go to the dashboard</Link></p></div>}
         </main>
       </div>
+      <p className="unseen" role="status">{newest && `A question is waiting: ${asks(newest.proposal)}`}</p>
       <div className="toasts" aria-live="polite">
         {toast && <div className={`toast ${toast.bad ? "bad" : ""}`}><p>{toast.text}</p><Button kind="quiet" onClick={dismissToast}>Dismiss</Button></div>}
       </div>

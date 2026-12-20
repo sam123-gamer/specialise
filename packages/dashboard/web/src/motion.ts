@@ -6,6 +6,8 @@ const LIVE = ".approval, .chat, [aria-live]";
 
 /** Blocks already shown. React reuses elements, so this outlives any one page. */
 const shown = new WeakSet<Element>();
+/** Pages already opened since the app loaded. Motion greets you once, then keeps out of the way. */
+const visited = new Set<string>();
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 
 /** A page's sections and cards. A wrapper that only lays cards out counts as its cards. */
@@ -16,8 +18,27 @@ function blocks(scroller: HTMLElement): HTMLElement[] {
   });
 }
 
-/** Reveals a page's parts gently as they first scroll into view. Returns a way to stop. */
+/** Reveals a page's parts gently as they first scroll into view, on the first visit only. Returns a way to stop. */
 export function startReveal(scroller: HTMLElement): () => void {
+  const first = !visited.has(location.pathname);
+  visited.add(location.pathname);
+  const stops = [edge(scroller), ...(first ? [reveal(scroller)] : [])];
+  return () => stops.forEach((stop) => stop());
+}
+
+/** The bar above gains an edge once the page has scrolled under it. */
+function edge(scroller: HTMLElement): () => void {
+  const bar = scroller.parentElement?.querySelector<HTMLElement>(":scope > .bar");
+  const scrolled = () => void bar?.toggleAttribute("data-scrolled", scroller.scrollTop > 2);
+  scroller.addEventListener("scroll", scrolled, { passive: true });
+  scrolled();
+  return () => {
+    scroller.removeEventListener("scroll", scrolled);
+    bar?.removeAttribute("data-scrolled");
+  };
+}
+
+function reveal(scroller: HTMLElement): () => void {
   const opened = performance.now();
   // Blocks waiting just below the fold, each held at the first frame of its entrance.
   const held = new Map<Element, Animation>();
@@ -87,11 +108,8 @@ export function startReveal(scroller: HTMLElement): () => void {
   const focused = ({ target }: FocusEvent) => {
     for (const block of held.keys()) if (block.contains(target as Node)) finish(block);
   };
-  // The bar above gains an edge once the page has scrolled under it.
-  const bar = scroller.parentElement?.querySelector<HTMLElement>(":scope > .bar");
-  let place = 0;
+  let place = scroller.scrollTop;
   const scrolled = () => {
-    bar?.toggleAttribute("data-scrolled", scroller.scrollTop > 2);
     if (Math.abs(scroller.scrollTop - place) > scroller.clientHeight / 3) showAll(); // A jump, as with the End key.
     place = scroller.scrollTop;
   };
@@ -99,7 +117,6 @@ export function startReveal(scroller: HTMLElement): () => void {
   scroller.addEventListener("scroll", scrolled, { passive: true });
   scroller.addEventListener("focusin", focused);
   addEventListener("beforeprint", showAll);
-  scrolled();
   look();
 
   return () => {
@@ -110,6 +127,5 @@ export function startReveal(scroller: HTMLElement): () => void {
     scroller.removeEventListener("scroll", scrolled);
     scroller.removeEventListener("focusin", focused);
     removeEventListener("beforeprint", showAll);
-    bar?.removeAttribute("data-scrolled");
   };
 }

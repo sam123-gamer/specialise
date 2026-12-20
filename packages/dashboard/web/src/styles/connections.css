@@ -19,7 +19,7 @@
 .connect-section .more{margin-top:14px;text-align:center}
 
 /* One service to a card */
-.services{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:16px}
+.services{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:20px}
 .service{display:flex;flex-direction:column;gap:18px;padding:20px}
 .service-top{display:flex;align-items:flex-start;gap:14px}
 .service-top>div{flex:1;min-width:0}
@@ -78,7 +78,7 @@
   .connect-section .filter input[type=search]{max-width:none}
 }
 @media (max-width:480px){
-  .jump{width:100%}
+  .jump{width:100%;overflow-x:auto;scrollbar-width:none}
   .jump a{flex:1 1 auto;padding-inline:8px;text-align:center}
   .suggestions li{align-items:flex-start}
 }

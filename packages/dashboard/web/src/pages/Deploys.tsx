@@ -3,7 +3,7 @@ import type { Deployment } from "../../../shared/types.ts";
 import { call, type Output } from "../api.ts";
 import { Icon } from "../icons.tsx";
 import { Ago, Button, Choice, Dialog, Empty, External, Lamp, Link, Output as Code, Page, TextField, Waiting, type Tone } from "../parts.tsx";
-import { attempt, go, messageOf, useApp, useQuery } from "../state.ts";
+import { attempt, messageOf, toast, useApp, useQuery } from "../state.ts";
 import { ConnectIntro } from "./Domains.tsx";
 
 const STATE: Record<string, [Tone, string]> = {
@@ -79,12 +79,30 @@ function Deployments({ list, projectId }: { list: Deployment[]; projectId?: stri
       })}</ul></div>
       {logs && <Logs deployment={logs} onClose={() => setLogs(null)} />}
       {moving && projectId && (
-        <Dialog title={moving.back ? "Roll back production?" : "Promote to production?"} onClose={() => setMoving(null)}>
-          <p>Everyone who visits {moving.deployment.name} will see the version from <Ago time={moving.deployment.createdAt} /> instead. You can {moving.back ? "promote a newer one" : "roll back"} afterwards.</p>
-          <div className="actions"><Button kind="solid" onClick={async () => { if (await attempt(() => call("promote", { project: projectId, id: moving.deployment.id, back: moving.back }), moving.back ? "Rolled back" : "Promoted")) setMoving(null); }}>{moving.back ? "Roll back" : "Promote"}</Button><Button onClick={() => setMoving(null)}>Cancel</Button></div>
-        </Dialog>
+        <Move {...moving} project={projectId} onClose={() => setMoving(null)} />
       )}
     </>
+  );
+}
+
+function Move({ deployment, back, project, onClose }: { deployment: Deployment; back: boolean; project: string; onClose(): void }) {
+  const [error, setError] = useState<string | null>(null);
+  const move = async () => {
+    setError(null);
+    try {
+      await call("promote", { project, id: deployment.id, back });
+      toast(back ? "Rolled back" : "Promoted");
+      onClose();
+    } catch (problem) {
+      setError(messageOf(problem));
+    }
+  };
+  return (
+    <Dialog title={back ? "Roll back production?" : "Promote to production?"} onClose={onClose}>
+      <p>Everyone who visits {deployment.name} will see the version from <Ago time={deployment.createdAt} /> instead. You can {back ? "promote a newer one" : "roll back"} afterwards.</p>
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="actions"><Button kind="solid" onClick={move}>{back ? "Roll back" : "Promote"}</Button><Button onClick={onClose}>Cancel</Button></div>
+    </Dialog>
   );
 }
 
@@ -123,7 +141,7 @@ function DeployForm({ onClose }: { onClose(): void }) {
   }
   return (
     <Dialog title="Deploy a project" onClose={onClose}>
-      {projects.length === 0 ? <p>Open a project on the <Link to="/">Control</Link> page first.</p> : (
+      {projects.length === 0 ? <p>Open a project on the <Link to="/">Dashboard</Link> page first.</p> : (
         <form className="record-form" onSubmit={(event) => event.preventDefault()}>
           <div className="field"><label htmlFor="deploy-folder">Project folder</label><select id="deploy-folder" value={folder} onChange={(event) => { setFolder(event.target.value); setName(null); }}>{projects.map(({ path, name: label }) => <option key={path} value={path}>{label}</option>)}</select></div>
           <TextField label="Name on Vercel" value={project} onChange={setName} hint="An existing name updates that project. A new one creates it." />
@@ -141,7 +159,7 @@ function Project({ project }: { project: Output<"vercel">["projects"][number] })
   const query = useQuery("vercelProject", { project: project.id }, "deploys");
   useWatch(building(query.data?.deployments), query.reload);
   return (
-    <Page title={project.name} lead={project.live && <External href={project.live}>{project.live.replace("https://", "")}</External>} actions={<Button onClick={() => go("/deploys")}>All projects</Button>}>
+    <Page title={project.name} lead={project.live && <External href={project.live}>{project.live.replace("https://", "")}</External>} back={<Link to="/deploys" className="back">All projects</Link>}>
       <Waiting {...query} loading={query.loading && !query.data} what="the project" />
       {query.data && (
         <>

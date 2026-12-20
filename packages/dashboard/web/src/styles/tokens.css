@@ -3,8 +3,8 @@
 :root{
   --ground:#f5f5f7; --card:#fff; --well:#f5f5f7; --raise:#fafafc;
   --ink:#1d1d1f; --soft:#6e6e73; --faint:#86868b;
-  --line:rgba(0,0,0,.09); --edge:rgba(0,0,0,.2);
-  --blue:#0066cc; --focus:#0071e3; --link:#0066cc; --tint:rgba(0,102,204,.09); --on-blue:#fff;
+  --line:rgba(0,0,0,.09); --edge:rgba(0,0,0,.2); --field:rgba(0,0,0,.46);
+  --blue:#0066cc; --blue-hover:#0071e3; --focus:#0071e3; --link:#0066cc; --tint:rgba(0,102,204,.09); --on-blue:#fff;
   --solid:#1d1d1f; --on-solid:#fff;
   --bad:#d70015; --bad-tint:rgba(215,0,21,.07);
   --added:rgba(0,102,204,.1); --removed:rgba(0,0,0,.07);
@@ -18,8 +18,8 @@
 :root[data-theme=dark]{
   --ground:#000; --card:#1c1c1e; --well:#2a2a2c; --raise:#242426;
   --ink:#f5f5f7; --soft:#a1a1a6; --faint:#8e8e93;
-  --line:rgba(255,255,255,.12); --edge:rgba(255,255,255,.26);
-  --blue:#0071e3; --focus:#2997ff; --link:#2997ff; --tint:rgba(41,151,255,.16);
+  --line:rgba(255,255,255,.12); --edge:rgba(255,255,255,.26); --field:rgba(255,255,255,.42);
+  --blue:#0071e3; --blue-hover:#0064c8; --focus:#2997ff; --link:#2997ff; --tint:rgba(41,151,255,.16);
   --solid:#f5f5f7; --on-solid:#1d1d1f;
   --bad:#ff6961; --bad-tint:rgba(255,105,97,.13);
   --added:rgba(41,151,255,.18); --removed:rgba(255,255,255,.1);

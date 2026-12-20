@@ -4,7 +4,8 @@ import { call } from "../api.ts";
 import { ApprovalCard } from "../approvals.tsx";
 import { Card, Stat } from "../cards.tsx";
 import { DayChart } from "../charts.tsx";
-import { Icon, type IconName } from "../icons.tsx";
+import { Icon } from "../icons.tsx";
+import { kindOf } from "../kinds.ts";
 import { Ago, Button, chatStatus, Dialog, Empty, folderName, Lamp, Link, Page, tokens, Waiting } from "../parts.tsx";
 import { ModelPicker, ProjectForm } from "../pickers.tsx";
 import { attempt, go, useApp, useQuery } from "../state.ts";
@@ -16,16 +17,19 @@ export function Control() {
   return (
     <div className="page control">
       <header className="page-head"><div><h1>Dashboard</h1><p>What your agents are doing, and what they've done.</p></div></header>
-      {first && (
-        <section className="waiting">
-          <header className="section-head"><h2>Needs you</h2>{approvals.length > 1 && <Link to="/needs-you">See {approvals.length - 1} more</Link>}</header>
-          <ApprovalCard key={first.id} approval={first} from={chats.find(({ id }) => id === first.chatId)?.title ?? ""} />
-        </section>
-      )}
-      <Numbers><NewTask /></Numbers>
+      <Numbers>
+        <NewTask />
+        {/* Below the task box, so a new question never moves the box while someone types in it. */}
+        {first && (
+          <section className="waiting">
+            <header className="section-head"><h2>Needs you</h2>{approvals.length > 1 && <Link to="/needs-you">See {approvals.length - 1} more</Link>}</header>
+            <ApprovalCard key={first.id} approval={first} from={chats.find(({ id }) => id === first.chatId)?.title ?? ""} />
+          </section>
+        )}
+      </Numbers>
       {active.length > 0 && (
         <section>
-          <header className="section-head"><h2>On the job</h2>{active.length > 1 && <Button kind="danger" onClick={() => attempt(() => call("stopAll"), "Stopped every agent")}>Stop all</Button>}</header>
+          <header className="section-head"><h2>On the job</h2>{active.length > 1 && <Button onClick={() => attempt(() => call("stopAll"), "Stopped every agent")}>Stop all</Button>}</header>
           <ul className="rows board">{active.map((chat) => <Job key={chat.id} chat={chat} />)}</ul>
         </section>
       )}
@@ -34,6 +38,15 @@ export function Control() {
         <Timeline />
       </div>
       <Connected />
+      {chats.length > 0 && (
+        <section className="chats-narrow">
+          <h2>Chats</h2>
+          <ul className="rows">{chats.slice(0, 20).map((chat) => {
+            const { tone, text } = chatStatus(chat);
+            return <li key={chat.id}><Link to={`/chats/${chat.id}`} className="row"><Lamp tone={tone} /><b>{chat.title}</b><span>{text}, {folderName(chat.folder)}</span></Link></li>;
+          })}</ul>
+        </section>
+      )}
     </div>
   );
 }
@@ -69,8 +82,7 @@ function compare(now: number, before: number, than: string, show: (n: number) =>
   return `${show(Math.abs(now - before))} ${now > before ? "more" : "fewer"} than ${than}`;
 }
 
-/** Four numbers and three charts, from the totals kept for each day. */
-/** The number cards and charts. What's inside goes between them. */
+/** Four numbers and three charts, from the totals kept for each day. What's inside goes between them. */
 function Numbers({ children }: { children: ReactNode }) {
   const { chats, approvals } = useApp();
   const days = useQuery("days", { count: 28 });
@@ -151,18 +163,13 @@ function Projects() {
   );
 }
 
-const KINDS: Record<string, [IconName, string]> = {
-  task: ["chat", "Task"], approval: ["check", "Answer"], failure: ["close", "Failure"], dns: ["globe", "DNS"], deploy: ["deploy", "Deploy"],
-  connector: ["plug", "Connector"], provider: ["stack", "Model"], service: ["plug", "Service"], rules: ["shield", "Rules"],
-};
-
 /** The latest things that happened. */
 function Timeline() {
   const { chats } = useApp();
-  const history = useQuery("history", { query: "", limit: 8 });
+  const history = useQuery("history", { query: "", limit: 5 });
   useFresh(history.reload);
   const entry = ({ at, kind, title, chatId }: Activity, i: number) => {
-    const [icon, word] = KINDS[kind] ?? ["clock", kind];
+    const { name: word, icon } = kindOf({ kind, title });
     return (
       <li key={`${at}-${i}`} className={kind === "failure" ? "bad" : ""}>
         <Icon name={icon} />
