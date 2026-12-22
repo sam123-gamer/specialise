@@ -41,7 +41,7 @@ advertising or third-party SDKs.
 - Tracking: none. No tracking domains, no advertising identifier, no third-party SDKs.
 - On the phone: connection details, sign-in session and trusted-device token are kept in the iOS
   keychain, on this device only. Demo mode stores nothing.
-- Privacy policy URL: https://specialise.sammit-b13.workers.dev/privacy.html
+- Privacy policy URL: https://specialise.sammit-b13.workers.dev/privacy
 - Support URL: https://github.com/sam123-gamer/specialise/issues
 - `Specialise/PrivacyInfo.xcprivacy` matches: no tracking, Email Address collected (linked, not
   tracking, App Functionality).
