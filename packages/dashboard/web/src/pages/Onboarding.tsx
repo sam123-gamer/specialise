@@ -8,7 +8,7 @@ import { Auto } from "../onboarding/Auto.tsx";
 import { recommend, type Recommendation } from "../onboarding/recommend.ts";
 import { Button, folderName, gigabytes } from "../parts.tsx";
 import { setPrefs, usePrefs } from "../prefs.ts";
-import { attempt, openLater, hear, messageOf, useQuery } from "../state.ts";
+import { attempt, go as visit, openLater, hear, messageOf, useQuery } from "../state.ts";
 import "../styles/onboarding.css";
 
 const STEPS = ["welcome", "uses", "scan", "signin", "model", "safety", "look", "done"] as const;
@@ -69,7 +69,7 @@ export function Onboarding({ onDone }: { onDone(): void }) {
   if (manual) return <Manual start={manual} onDone={onDone} />;
   return (
     <Auto
-      onDone={() => { void call("saveOnboarding", { done: true, step: "done", answers: {} }).catch(() => {}); onDone(); }}
+      onDone={() => { void call("saveOnboarding", { done: true, step: "done", answers: {} }).catch(() => {}); visit("/"); onDone(); }}
       onManual={(answers) => {
         void call("saveOnboarding", { done: false, step: "uses", answers: { ...answers } }).catch(() => {});
         setManual({ step: "uses", answers });
@@ -119,6 +119,7 @@ function Manual({ start, onDone }: { start: { step: Step; answers: Answers }; on
   const skip = () => next({ skipped: [...new Set([...(answers.skipped ?? []), step])] });
   const finish = async () => {
     save("done", {}, true);
+    visit("/");
     onDone();
   };
 

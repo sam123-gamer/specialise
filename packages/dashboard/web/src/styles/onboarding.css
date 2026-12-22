@@ -105,4 +105,22 @@
 @keyframes ob-spin{to{transform:rotate(360deg)}}
 @keyframes ob-pop{from{transform:scale(.4)}to{transform:none}}
 @media (prefers-reduced-motion:reduce){.ob-auto .mark{animation:none!important}.ob-meter i{transition:none}}
+
 .ob-card h1:focus{outline:none}
+/* Sign-ins in the summary */
+.ob-auto>li>div{flex:1}
+.ob-auto .ob-signins{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:8px}
+.ob-auto .ob-signins li{display:block;padding:10px 12px;border:1px solid var(--line);border-radius:var(--radius-s)}
+.ob-signin-head{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between}
+.ob-signin-head>span{min-width:0;flex:1 1 160px}
+.ob-command{display:flex;gap:8px;align-items:center;margin-top:6px}
+.ob-card .ob-command code{margin:0;flex:1;min-width:0}
+/* Starter tasks on the Get started card */
+.starters{padding:8px 0 10px;border-bottom:1px solid var(--line)}
+.starters h3{margin:0 0 8px;font-size:var(--text-s);color:var(--soft);font-weight:600;overflow-wrap:anywhere}
+.checklist .starters ul{display:flex;flex-wrap:wrap;gap:8px}
+.checklist .starters li{padding:0;border:0;max-width:100%}
+.starters button{font:inherit;font-size:var(--text-s);text-align:left;padding:8px 14px;border:1px solid var(--line);border-radius:var(--pill);background:var(--card);color:var(--ink);cursor:pointer;transition:border-color .15s,background .15s}
+.starters button:hover{border-color:var(--accent);background:var(--tint)}
+.starters button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){.starters button{transition:none}}

@@ -32,18 +32,16 @@ advertising or third-party SDKs.
 
 ## App Privacy questionnaire
 
-- Data collection: "Data Not Collected". The developer receives nothing from the iPhone app. What the
-  user types (email, password, code) and the phone's name go only to the user's own Mac.
-- Tracking: none. No tracking domains, no advertising identifier.
-- On the phone: the connection details, sign-in session and trusted-device token are kept in the iOS
+- Data collection: declare **Email Address** — purpose "App Functionality", **linked to the user**,
+  **not used for tracking**. Why: when the user's Mac has no email key of its own, sign-in codes are sent
+  through the developer's email relay (Resend), which keeps a short delivery log with the address. This
+  is true even when the sign-in is started from the phone.
+- Nothing else is collected. What the user types (password, codes) and the phone's name go only to the
+  user's own Mac.
+- Tracking: none. No tracking domains, no advertising identifier, no third-party SDKs.
+- On the phone: connection details, sign-in session and trusted-device token are kept in the iOS
   keychain, on this device only. Demo mode stores nothing.
-- Matches `Specialise/PrivacyInfo.xcprivacy`: no tracking, no collected data types.
-
-### Check before submitting
-
-This is for the developer, not for App Store Connect. SPECIALISE on the Mac, when it has no email key
-of its own, sends sign-in code emails through the developer's relay
-(`specialise.sammit-b13.workers.dev/api/mail`), so the address passes through a developer-run service,
-including when the sign-in was started on the phone. If the relay or its email provider keeps addresses
-or logs longer than needed to send the message, declare "Email Address" (App Functionality, linked to
-the user, not used for tracking) instead of "Data Not Collected".
+- Privacy policy URL: https://specialise.sammit-b13.workers.dev/privacy.html
+- Support URL: https://github.com/sam123-gamer/specialise/issues
+- `Specialise/PrivacyInfo.xcprivacy` matches: no tracking, Email Address collected (linked, not
+  tracking, App Functionality).

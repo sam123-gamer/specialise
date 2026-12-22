@@ -3,6 +3,7 @@ import { ask, call } from "../api.ts";
 import { Icon } from "../icons.tsx";
 import { Button, Link } from "../parts.tsx";
 import { attempt, useApp, useQuery } from "../state.ts";
+import { Starters } from "./Starters.tsx";
 import "../styles/onboarding.css";
 
 interface Item { id: string; title: string; hint: string; to: string; done: boolean }
@@ -23,6 +24,7 @@ export function Checklist() {
   // Only asks for zones once Cloudflare is connected; before that there are none to count.
   const domain = useCheck(async () => (await ask("hosts", {}) as { id: string; connected: boolean }[]).some(({ id, connected }) => id === "cloudflare" && connected)
     ? (await call("zones", {})).length > 0 : false);
+  const phone = useCheck(async () => (await call("phoneAccess", {})).devices.length > 0);
   const [hidden, setHidden] = useState(false);
   if (!facts.data || facts.data.dismissed || hidden) return null;
   const f = facts.data;
@@ -33,6 +35,7 @@ export function Checklist() {
     ...(mail === null ? [] : [{ id: "email", title: "Get email delivery working", hint: "So sign-in codes reach your inbox.", to: "/account", done: mail }]),
     ...(host === null ? [] : [{ id: "host", title: "Connect a hosting account", hint: "So a finished site can go live.", to: "/connections", done: host }]),
     ...(domain === null ? [] : [{ id: "domain", title: "Add a domain", hint: "Point a name you own at your site.", to: "/domains", done: domain }]),
+    ...(phone === null ? [] : [{ id: "phone", title: "Pair your iPhone", hint: "Watch and answer agents from your phone.", to: "/account", done: phone }]),
     { id: "2fa", title: "Turn on an authenticator app", hint: "A second step that doesn't depend on email.", to: "/account", done: f.authenticator },
   ];
   const left = items.filter(({ done }) => !done).length;
@@ -46,6 +49,7 @@ export function Checklist() {
         <Button kind="quiet" onClick={close} aria-label="Hide the getting-started list">Hide</Button>
       </header>
       <div className="meter" role="progressbar" aria-valuemin={0} aria-valuemax={items.length} aria-valuenow={items.length - left}><i style={{ width: `${((items.length - left) / items.length) * 100}%` }} /></div>
+      {!f.firstTask && chats.length === 0 && <Starters />}
       <ul>
         {items.map((item) => (
           <li key={item.id} className={item.done ? "done" : ""}>

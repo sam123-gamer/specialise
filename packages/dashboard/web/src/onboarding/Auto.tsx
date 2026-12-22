@@ -4,6 +4,7 @@ import type { AutoPart, AutoResult } from "../../../server/onboarding.ts";
 import { call } from "../api.ts";
 import { Icon } from "../icons.tsx";
 import { Button } from "../parts.tsx";
+import { AgentSignIns } from "./AgentSignIns.tsx";
 import "../styles/onboarding.css";
 
 const PARTS: readonly (readonly [AutoPart, string, string])[] = [
@@ -70,6 +71,7 @@ export function Auto({ onDone, onManual }: { onDone(): void; onManual(answers: A
                     <b>{result ? result.value : working}</b>
                     {result?.why && <small>{result.why}</small>}
                     {result?.cost && <small className="pays">Who pays: {result.cost}</small>}
+                    {part === "agents" && result && <AgentSignIns onSignedIn={(next) => setResults((old) => ({ ...old, agents: next }))} />}
                   </div>
                 </li>
               );

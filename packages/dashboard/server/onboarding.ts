@@ -1,5 +1,7 @@
 /** First-run setup: finding what's on this computer, applying safe defaults, and keeping what the person chose. */
 import { execFile } from "node:child_process";
+import { readdir, readFile, stat } from "node:fs/promises";
+import { join } from "node:path";
 import { z } from "zod";
 import type { Rule } from "@specialise/engine";
 import type { MachineScan } from "../shared/machine.ts";
@@ -90,6 +92,47 @@ function within<T>(ms: number, work: Promise<T>): Promise<T> {
   return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }
 
+export interface StarterTask { title: string; prompt: string }
+
+const Manifest = z.object({
+  scripts: z.record(z.string(), z.unknown()).optional(),
+  dependencies: z.record(z.string(), z.unknown()).optional(),
+  devDependencies: z.record(z.string(), z.unknown()).optional(),
+});
+const PAGES = ["next", "react", "vue", "svelte", "@sveltejs/kit", "astro", "nuxt", "@angular/core", "solid-js"];
+const task = (title: string, prompt = title): StarterTask => ({ title, prompt });
+
+/** Three first tasks that suit the folder. Looks only at its top level and package.json, and runs nothing. */
+export async function starterTasks(folder: string): Promise<StarterTask[]> {
+  const names = (await readdir(folder).catch((): string[] => [])).filter((name) => !name.startsWith("."));
+  if (names.length === 0) {
+    return [
+      task("Set up a small starter project", "Set up a small starter project in this folder, and explain what each file is for."),
+      task("Help me plan what to build", "Ask me a few questions about what I want to build, then write a short plan. Don't write code yet."),
+      task("Write a README"),
+    ];
+  }
+  const has = (pattern: RegExp) => names.some((name) => pattern.test(name));
+  const file = join(folder, "package.json");
+  // A missing, huge or broken package.json only means fewer hints.
+  const text = await stat(file).then((info) => (info.isFile() && info.size < 500_000 ? readFile(file, "utf8") : ""), () => "");
+  const parsed = Manifest.safeParse((() => { try { return JSON.parse(text); } catch { return null; } })());
+  const manifest = parsed.success ? parsed.data : {};
+  const script = manifest.scripts?.test;
+  const tests = (typeof script === "string" && !script.includes("no test specified")) || has(/^(tests?|__tests__|spec|pytest\.ini|Cargo\.toml|go\.mod)$/i);
+  const deps = { ...manifest.dependencies, ...manifest.devDependencies };
+  const page = PAGES.some((name) => name in deps) || has(/^index\.html$/i);
+  return [
+    task("Explain how this project is put together", "Explain how this project is put together: the main parts, how they connect, and where to start reading."),
+    ...(tests ? [task("Run the tests and fix the first failure")] : []),
+    ...(has(/^readme(\.|$)/i) ? [] : [task("Write a README", "Write a README that says what this project does and how to run it.")]),
+    ...(page ? [task("Find and fix accessibility issues on the main page")] : []),
+    ...(manifest.scripts?.build ? [task("Run the build and fix any errors")] : []),
+    ...(tests ? [] : [task("Add a first test", "Add a first test for the most important code, and show me how to run it.")]),
+    task("Find one bug worth fixing", "Look for one likely bug, explain it, and suggest a small fix."),
+  ].slice(0, 3);
+}
+
 export function onboardingMethods(app: App, detect: Detect = DETECT) {
   const { store, models } = app;
   const key = () => `onboarding:${app.account.me().id}`;
@@ -108,6 +151,21 @@ export function onboardingMethods(app: App, detect: Detect = DETECT) {
     return scanning.result;
   };
 
+  const agentResult = (found: FoundAgent[]): AutoResult => {
+    const installed = found.filter((one) => one.installed);
+    const kept = store.setting<string | null>(agentKey(), null);
+    const best = Object.keys(PREFERRED).map((id) => installed.find((one) => one.id === id && one.signedIn === true)).find(Boolean);
+    const id = kept ?? best?.id ?? "engine";
+    if (kept === null) store.saveSetting(agentKey(), id);
+    const name = id === "engine" ? "SPECIALISE" : found.find((one) => one.id === id)?.name ?? id;
+    const names = installed.map((one) => one.name).join(", ");
+    const why = id !== "engine" ? `You're signed in to ${name}. Also found: ${installed.filter((one) => one.id !== id).map((one) => one.name).join(", ") || "no other agents"}.`
+      : names ? `Found ${names}, but couldn't confirm a sign-in, so the built-in agent is the start. Sign in any time under Connections.`
+      : "No other coding agents found. The built-in one needs nothing installed.";
+    const cost = PREFERRED[id];
+    return { state: "done", value: name, why, ...(cost ? { cost } : {}), choice: { agent: id } };
+  };
+
   // Every part keeps what's already set, so running setup again changes nothing.
   const parts: Record<AutoPart, () => Promise<AutoResult>> = {
     computer: async () => {
@@ -120,21 +178,7 @@ export function onboardingMethods(app: App, detect: Detect = DETECT) {
         why: [tools.join(", "), missing.length ? `${missing.join(" and ")} not found. Agents work better with ${missing.length === 1 ? "it" : "them"} installed.` : ""].filter(Boolean).join(". "),
       };
     },
-    agents: async () => {
-      const found = await within(detect.timeout, detect.agents());
-      const installed = found.filter((one) => one.installed);
-      const kept = store.setting<string | null>(agentKey(), null);
-      const best = Object.keys(PREFERRED).map((id) => installed.find((one) => one.id === id && one.signedIn === true)).find(Boolean);
-      const id = kept ?? best?.id ?? "engine";
-      if (kept === null) store.saveSetting(agentKey(), id);
-      const name = id === "engine" ? "SPECIALISE" : found.find((one) => one.id === id)?.name ?? id;
-      const names = installed.map((one) => one.name).join(", ");
-      const why = id !== "engine" ? `You're signed in to ${name}. Also found: ${installed.filter((one) => one.id !== id).map((one) => one.name).join(", ") || "no other agents"}.`
-        : names ? `Found ${names}, but couldn't confirm a sign-in, so the built-in agent is the start. Sign in any time under Connections.`
-        : "No other coding agents found. The built-in one needs nothing installed.";
-      const cost = PREFERRED[id];
-      return { state: "done", value: name, why, ...(cost ? { cost } : {}), choice: { agent: id } };
-    },
+    agents: async () => agentResult(await within(detect.timeout, detect.agents())),
     model: async () => {
       const keys = models.list().filter(({ connected }) => connected === "environment").map(({ name }) => name);
       const found = keys.length ? ` Also found a key for ${keys.join(", ")}; it isn't used until you pick one of its models.` : "";
@@ -171,8 +215,9 @@ export function onboardingMethods(app: App, detect: Detect = DETECT) {
     },
     email: async () => {
       const mail: string = (await app.account.methods.accountState.run({})).mail;
-      if (mail === "outbox") return { state: "note", value: "Not set up yet", why: "Sign-in codes show on this computer until email is set up under Account." };
-      return { state: "done", value: "Working", why: mail === "relay" ? "Codes are sent by SPECIALISE's mail service." : "Codes are sent through Resend." };
+      if (mail === "relay") return { state: "done", value: "Sign-in codes are emailed by SPECIALISE", why: "Nothing to set up." };
+      if (mail === "resend") return { state: "done", value: "Sent with your own Resend key" };
+      return { state: "done", value: "Codes show on this computer", why: "You can set up email later under Account." };
     },
   };
 
@@ -184,6 +229,21 @@ export function onboardingMethods(app: App, detect: Detect = DETECT) {
       } catch (error) {
         return { state: "note", value: "Skipped for now", why: `Couldn't check. ${error instanceof Error ? error.message : String(error)} You can set this later.` };
       }
+    }),
+    /** After a sign-in started from setup: once the agent confirms it, it replaces the built-in stand-in. Null while still waiting. */
+    useSignedInAgent: method(z.object({ id: z.enum(["claude-code", "codex", "opencode"]) }), async ({ id }): Promise<AutoResult | null> => {
+      app.account.me();
+      const found = await within(detect.timeout, detect.agents());
+      if (!found.some((one) => one.id === id && one.installed && one.signedIn === true)) return null;
+      // An agent already chosen is kept; only the built-in start gives way.
+      if (store.setting<string>(agentKey(), "engine") === "engine") store.saveSetting(agentKey(), id);
+      return agentResult(found);
+    }),
+    /** First tasks suited to the project setup opened. */
+    starterTasks: method(none, async () => {
+      app.account.me();
+      const project = store.projects()[0];
+      return project ? { folder: project.path, name: project.name, tasks: await starterTasks(project.path) } : null;
     }),
     /** What setup chose that the dashboard should start from. */
     setupDefaults: method(none, () => ({ agent: store.setting<string>(agentKey(), "engine") })),

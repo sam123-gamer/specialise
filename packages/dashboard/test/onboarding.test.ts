@@ -5,7 +5,7 @@ import { test, type TestContext } from "node:test";
 import type { MachineScan } from "../shared/machine.ts";
 import { startApp } from "../server/app.ts";
 import type { App } from "../server/api.ts";
-import { AUTO_PARTS, onboardingMethods, type AutoPart, type AutoResult, type Detect, type FoundAgent } from "../server/onboarding.ts";
+import { AUTO_PARTS, onboardingMethods, starterTasks, type AutoPart, type AutoResult, type Detect, type FoundAgent } from "../server/onboarding.ts";
 import { Store } from "../server/store.ts";
 import { FakeKeys, folder, signUp } from "./helpers.ts";
 
@@ -123,7 +123,7 @@ test("automatic setup applies the recommended defaults, and running it twice cha
   assert.equal(first.safety.choice?.safety, "ask-edits");
   assert.deepEqual(store.setting("rules", []), []);
   assert.deepEqual(store.projects().map(({ name }) => name), ["newest"]);
-  assert.equal(first.email.state, "done");
+  assert.deepEqual([first.email.value, first.email.why], ["Sign-in codes are emailed by SPECIALISE", "Nothing to set up."]);
 
   const second = await run();
   assert.equal(choices(), 1);
@@ -139,7 +139,7 @@ test("automatic setup works on a computer with nothing installed", async (t) => 
   assert.deepEqual(await methods.setupDefaults.run({}), { agent: "engine" });
   assert.deepEqual([settings.provider, settings.model], ["kilo", "kilo-auto/free"]);
   assert.equal(result.project.state, "note");
-  assert.equal(result.email.state, "note");
+  assert.deepEqual([result.email.state, result.email.value], ["done", "Codes show on this computer"]);
 });
 
 test("automatic setup keeps rules the person wrote, and only picks an agent it knows is signed in", async (t) => {
@@ -163,4 +163,42 @@ test("automatic setup needs a signed-in account and a known part", async (t) => 
   const { call } = await launch(t);
   assert.equal((await call("autoSetup", { part: "safety" })).choice.safety, "ask-edits");
   await assert.rejects(call("autoSetup", { part: "everything" }));
+});
+
+const titles = async (path: string) => (await starterTasks(path)).map((one) => one.title);
+
+test("starter tasks follow what's in the project", async (t) => {
+  const project = await folder(t);
+  await writeFile(join(project, "package.json"), JSON.stringify({ scripts: { test: "node --test" }, dependencies: { react: "19" } }));
+  assert.deepEqual(await titles(project), ["Explain how this project is put together", "Run the tests and fix the first failure", "Write a README"]);
+  await writeFile(join(project, "README.md"), "# Site");
+  assert.ok((await titles(project)).includes("Find and fix accessibility issues on the main page"));
+});
+
+test("starter tasks are generic for an empty folder, and survive a broken package.json", async (t) => {
+  const empty = await folder(t);
+  assert.deepEqual(await titles(empty), ["Set up a small starter project", "Help me plan what to build", "Write a README"]);
+  await writeFile(join(empty, "package.json"), "{ nope");
+  const found = await titles(empty);
+  assert.equal(found.length, 3);
+  assert.ok(!found.includes("Run the tests and fix the first failure"));
+});
+
+test("starter tasks come from the open project, and there are none without one", async (t) => {
+  const { call, home } = await launch(t);
+  assert.equal(await call("starterTasks"), null);
+  const project = join(home, "site");
+  await mkdir(project);
+  await call("applySetup", { projects: [project] });
+  assert.equal((await call("starterTasks")).tasks.length, 3);
+});
+
+test("a sign-in from setup replaces only the built-in starting agent, once confirmed", async (t) => {
+  const codex: FoundAgent = { id: "codex", name: "Codex", installed: true, signedIn: false };
+  const { methods, run } = await computer(t, { agents: [codex] });
+  await run();
+  assert.equal(await methods.useSignedInAgent.run({ id: "codex" }), null);
+  codex.signedIn = true;
+  assert.equal((await methods.useSignedInAgent.run({ id: "codex" }))?.value, "Codex");
+  assert.deepEqual(await methods.setupDefaults.run({}), { agent: "codex" });
 });
