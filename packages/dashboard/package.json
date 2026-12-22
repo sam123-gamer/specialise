@@ -10,6 +10,7 @@
     "build": "vite build web",
     "start": "npm run build --silent -- --logLevel error && node server/main.ts",
     "check": "tsc",
+    "connectors": "node scripts/check-connectors.ts",
     "test": "node --test \"test/*.test.ts\""
   },
   "dependencies": {
@@ -22,7 +23,8 @@
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
-    "zod": "^4.6.7"
+    "zod": "^4.6.7",
+    "@specialise/accounts": "*"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

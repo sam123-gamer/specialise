@@ -5,10 +5,17 @@
   "engines": { "node": ">=24" },
   "workspaces": ["packages/*"],
   "scripts": {
+    "install:cli": "node packages/cli/install.ts",
+    "site:build": "node packages/cli/source.ts --site",
+    "source": "node packages/cli/source.ts",
     "dashboard": "npm start -w @specialise/dashboard --",
     "engine": "node packages/cli/src/cli.ts",
     "providers": "npm run providers -w @specialise/engine",
     "test": "npm test --workspaces",
-    "check": "npm run check --workspaces && node agents/check.ts"
+    "check": "npm run check --workspaces && node agents/check.ts",
+    "app": "npm start -w @specialise/desktop",
+    "app:build": "npm run dist -w @specialise/desktop",
+    "app:install": "node packages/desktop/scripts/install.ts",
+    "release:local": "node packages/desktop/scripts/release.ts"
   }
 }

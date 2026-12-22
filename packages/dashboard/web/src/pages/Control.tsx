@@ -18,7 +18,8 @@ export function Control() {
     <div className="page control">
       <header className="page-head"><div><h1>Dashboard</h1><p>What your agents are doing, and what they've done.</p></div></header>
       <Numbers>
-        <NewTask />
+        {/* The start of everything, so it sits in the page's one soft glow. */}
+        <div className="start glow"><NewTask /></div>
         {/* Below the task box, so a new question never moves the box while someone types in it. */}
         {first && (
           <section className="waiting">
@@ -220,7 +221,7 @@ function Job({ chat }: { chat: Chat }) {
 function NewTask() {
   const { projects, defaults } = useApp();
   const agents = useQuery("agents", {});
-  const [text, setText] = useState("");
+  const [text, setText] = useState(() => new URLSearchParams(location.search).get("task") ?? "");
   const [folder, setFolder] = useState<string | null>(null);
   const [agent, setAgent] = useState("engine");
   const [picked, setPicked] = useState<{ provider: string; model: string } | null>(null);
@@ -228,7 +229,7 @@ function NewTask() {
   const where = folder ?? defaults.folder;
   const model = picked ?? defaults;
   const installed = agents.data?.filter((one) => one.installed) ?? [];
-  const missing = where === null ? "Open a project folder first." : agent === "engine" && model.model === null ? "Choose a model first." : null;
+  const missing = installed.find(a => a.id === agent)?.signedIn === false ? "Run claude auth login, then return here." : where === null ? "Open a project folder first." : agent === "engine" && model.model === null ? "Choose a model first." : null;
   const start = () => attempt(async () => {
     const chat = await call("startChat", { folder: where ?? "", agent, provider: agent === "engine" ? model.provider : null, model: agent === "engine" ? model.model : null, text });
     setText("");
@@ -281,7 +282,7 @@ function Connected() {
       <h2>Connected</h2>
       <ul className="rows plugged">
         {line("Models", models, "None yet. Ollama and Kilo Gateway are free.")}
-        {line("Agents", ["SPECIALISE", ...agents.data.filter(({ installed, signedIn }) => installed && signedIn !== false).map(({ name }) => name)], "")}
+        {line("Agents", ["SPECIALISE", ...agents.data.filter(a => a.installed).map(a => a.name + (a.signedIn === false ? " (sign in)" : a.id === "claude-code" && a.signedIn === undefined ? " (check sign-in)" : ""))], "")}
         {line("Shipping", shipped.map(({ id }) => (id === "vercel" ? "Vercel" : "Cloudflare")), "Connect Vercel to deploy and Cloudflare to edit DNS.", shipped.some(({ problem }) => problem))}
         {line("Connectors", connectors.data.filter(({ state }) => state !== "off").map(({ name, state }) => (state === "sign-in" ? `${name} needs signing in` : state === "failed" ? `${name} isn't working` : name)), "Give agents tools such as GitHub or Linear.", broken.length > 0)}
       </ul>
@@ -291,11 +292,21 @@ function Connected() {
 
 export function NeedsYou() {
   const { approvals, chats } = useApp();
+  const [action, setAction] = useState("");
+  const visible = approvals.filter(a => !action || a.proposal.action === action);
   return (
     <Page title="Needs you" lead="Every question from every agent. They wait until you answer.">
-      {approvals.length === 0
-        ? <Empty title="Nothing is waiting"><p>When an agent wants to change a file, run a command or deploy, it asks here first.</p></Empty>
-        : <div className="stack">{approvals.map((approval) => {
+      <div className="memo-line">
+        <label>Review <select value={action} onChange={e => setAction(e.target.value)}>
+          <option value="">All actions</option>
+          {[...new Set([action,...approvals.map(a => a.proposal.action)])].filter(Boolean).map(a => <option key={a}>{a}</option>)}
+        </select></label>
+        <small>{visible.length} of {approvals.length} waiting</small>
+        <Link to="/rules">Review rules</Link><Link to="/history">View decisions</Link>
+      </div>
+      {visible.length === 0
+        ? <Empty title={action ? "No matching requests" : "Nothing is waiting"}><p>When an agent wants to change a file, run a command or deploy, it asks here first.</p></Empty>
+        : <div className="stack">{visible.map((approval) => {
             const chat = chats.find(({ id }) => id === approval.chatId);
             return <div key={approval.id} className="question"><ApprovalCard approval={approval} from={chat?.title ?? ""} />{chat && <Link to={`/chats/${chat.id}`} className="below">Open the chat</Link>}</div>;
           })}</div>}

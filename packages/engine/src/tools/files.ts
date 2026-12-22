@@ -1,8 +1,11 @@
 import { z } from "zod";
 import { hash, readIfPresent } from "../checkpoints.ts";
-import { clip, defineTool } from "./tool.ts";
+import { defineTool } from "./tool.ts";
 
 const MAX_LINES = 2000;
+/** Characters returned by one read, and in one line of it. */
+const MAX_OUTPUT = 60_000;
+const MAX_LINE = 2_000;
 
 function decode(data: Buffer, shown: string): string {
   try {
@@ -77,10 +80,19 @@ export const readFileTool = defineTool({
         const lines = decode(data, file.shown).split("\n");
         if (start_line > lines.length) throw new Error(`${file.shown} has only ${lines.length} lines.`);
         const part = lines.slice(start_line - 1, start_line - 1 + MAX_LINES);
-        const last = start_line - 1 + part.length;
-        const body = part.map((line, i) => `${start_line + i}\t${line}`).join("\n");
-        const more = last < lines.length ? `\n\n[${lines.length - last} more lines, starting at ${last + 1}]` : "";
-        return clip(body, 100_000) + more;
+        let size = 0;
+        const shown: string[] = [];
+        for (const [i, line] of part.entries()) {
+          const row = `${start_line + i}\t${line.length > MAX_LINE ? `${line.slice(0, MAX_LINE)} [line cut]` : line}`;
+          if (size + row.length > MAX_OUTPUT && shown.length > 0) break;
+          shown.push(row);
+          size += row.length + 1;
+        }
+        const next = start_line + shown.length;
+        const more = next <= lines.length
+          ? `\n\n[Cut here: ${lines.length - next + 1} more lines, starting at ${next}]`
+          : "";
+        return shown.join("\n") + more;
       },
     };
   },

@@ -1,36 +1,47 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { Readable, Writable } from "node:stream";
 import * as acp from "@agentclientprotocol/sdk";
-import { commandEnvironment, describeChange, type ProposedAction, type RunResult } from "@specialise/engine";
-import { ExternalRunner, type Host } from "./runner.ts";
+import { commandEnvironment, describeChange, type RunResult } from "@specialise/engine";
+import { resolvePath } from "./paths.ts";
+import { digest, ExternalRunner, plain, type Guarded, type Host } from "./runner.ts";
 
 export interface Command { command: string; args: string[] }
 
 const START_MS = 60_000;
 
-/** Puts an agent's request in our terms. Agents describe their own actions, so this shows what they claim. */
-export function propose(call: acp.ToolCallUpdate, folder: string): ProposedAction {
+/** Puts an agent's request in our terms. Agents describe their own actions, so this shows what they claim. Every path they touch is judged. */
+export async function propose(call: acp.ToolCallUpdate, folder: string): Promise<Guarded> {
   const title = call.title ?? "Use a tool";
-  const shown = (path: string) => (path.startsWith(`${folder}/`) ? path.slice(folder.length + 1) : path);
   const diffs = (call.content ?? []).filter((part) => part.type === "diff");
+  const shownIn = new Map<string, string>();
+  const resolved = async (paths: readonly string[]) => {
+    const found = await Promise.all(paths.map((path) => resolvePath(folder, path)));
+    paths.forEach((path, index) => shownIn.set(path, found[index]?.shown ?? path));
+    return { targets: [...new Set(found.map(({ shown }) => shown))], ask: found.some(({ ask }) => ask) };
+  };
   if (diffs.length > 0) {
+    const { targets, ask } = await resolved(diffs.map((diff) => diff.path));
     return {
-      action: "edit", target: shown(diffs[0]?.path ?? ""), reversible: false,
-      preview: diffs.map((diff) => `${diffs.length > 1 ? `${shown(diff.path)}\n` : ""}${describeChange(diff.oldText ?? "", diff.newText)}`).join("\n\n"),
+      action: "edit", target: targets.join(", "), targets, ask, reversible: false, fingerprint: digest(diffs),
+      preview: diffs.map((diff) => `${diffs.length > 1 ? `${shownIn.get(diff.path) ?? diff.path}\n` : ""}${describeChange(diff.oldText ?? "", diff.newText)}`).join("\n\n"),
     };
   }
-  const path = call.locations?.[0]?.path;
+  const paths = (call.locations ?? []).map(({ path }) => path);
   const raw = call.rawInput === undefined || call.rawInput === null ? "" : JSON.stringify(call.rawInput, null, 2);
   if (call.kind === "execute") {
     const command = (call.rawInput as { command?: unknown } | null | undefined)?.command;
     const line = Array.isArray(command) ? command.join(" ") : typeof command === "string" ? command : title;
     return { action: "shell", target: line, preview: line, reversible: false };
   }
-  if (path !== undefined && (call.kind === "read" || call.kind === "search")) return { action: "read", target: shown(path) || ".", preview: title, reversible: true };
-  if (path !== undefined && ["edit", "delete", "move"].includes(call.kind ?? "")) {
-    return { action: "edit", target: shown(path), preview: [title, raw].filter(Boolean).join("\n"), reversible: false };
+  if (paths.length > 0 && (call.kind === "read" || call.kind === "search")) {
+    const { targets, ask } = await resolved(paths);
+    return { action: "read", target: targets.join(", ") || ".", targets, ask, preview: title, reversible: true };
   }
-  return { action: "connector", target: `agent/${title}`, preview: raw || title, reversible: false };
+  if (paths.length > 0 && ["edit", "delete", "move"].includes(call.kind ?? "")) {
+    const { targets, ask } = await resolved(paths);
+    return { action: "edit", target: targets.join(", "), targets, ask, preview: [title, raw].filter(Boolean).join("\n"), reversible: false, fingerprint: digest([call.kind, paths, call.rawInput]) };
+  }
+  return { action: "connector", target: `agent/${title}`, preview: raw || title, reversible: false, fingerprint: digest([title, call.rawInput]) };
 }
 
 const contentText = (content: readonly acp.ToolCallContent[] | null | undefined): string =>
@@ -46,6 +57,8 @@ export class AcpRunner extends ExternalRunner {
   #signal: AbortSignal | null = null;
   #answer = "";
   readonly #started = new Set<string>();
+  /** Updates are handled one at a time, in order, because working out a path takes a moment. */
+  #updates: Promise<void> = Promise.resolve();
 
   constructor(host: Host, name: string, command: Command) {
     super(host);
@@ -77,7 +90,7 @@ export class AcpRunner extends ExternalRunner {
     const stream = acp.ndJsonStream(Writable.toWeb(child.stdin) as WritableStream<Uint8Array>, Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>);
     const connection = acp.client({ name: "specialise" })
       .onRequest(acp.methods.client.session.requestPermission, ({ params }) => this.#permission(params))
-      .onNotification(acp.methods.client.session.update, ({ params }) => this.#update(params.update))
+      .onNotification(acp.methods.client.session.update, ({ params }) => { this.#updates = this.#updates.then(() => this.#update(params.update)).catch(() => undefined); })
       .connect(stream);
     this.#connection = connection;
     const timeout = AbortSignal.timeout(START_MS);
@@ -104,7 +117,7 @@ export class AcpRunner extends ExternalRunner {
   async #permission({ toolCall, options }: acp.RequestPermissionRequest): Promise<acp.RequestPermissionResponse> {
     const signal = this.#signal;
     if (!signal || signal.aborted) return { outcome: { outcome: "cancelled" } };
-    const refused = await this.check(propose(toolCall, this.host.folder), signal, { callId: toolCall.toolCallId })
+    const refused = await this.check(await propose(toolCall, this.host.folder), signal, { callId: toolCall.toolCallId })
       .catch(() => "stopped");
     if (signal.aborted) return { outcome: { outcome: "cancelled" } };
     // Only ever pick the one-time option: lasting permission is ours to remember, so it can be taken back.
@@ -112,7 +125,7 @@ export class AcpRunner extends ExternalRunner {
     return { outcome: option ? { outcome: "selected", optionId: option.optionId } : { outcome: "cancelled" } };
   }
 
-  #update(update: acp.SessionUpdate): void {
+  async #update(update: acp.SessionUpdate): Promise<void> {
     const { host } = this;
     if (!this.controller) return;
     if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text") {
@@ -127,7 +140,7 @@ export class AcpRunner extends ExternalRunner {
         host.emit({ type: "tool_requested", call: { id, name: update.title ?? "tool", input: update.rawInput ?? {} } });
         host.emit({ type: "state", state: "running_tool" });
       }
-      if (update.title || (update.content?.length ?? 0) > 0) host.emit({ type: "tool_started", callId: id, proposal: propose(update, host.folder) });
+      if (update.title || (update.content?.length ?? 0) > 0) host.emit({ type: "tool_started", callId: id, proposal: plain(await propose(update, host.folder)) });
       if (update.status === "completed" || update.status === "failed") {
         const raw = update.rawOutput === undefined || update.rawOutput === null ? "" : typeof update.rawOutput === "string" ? update.rawOutput : JSON.stringify(update.rawOutput, null, 2);
         host.emit({ type: "tool_finished", callId: id, output: contentText(update.content) || raw, isError: update.status === "failed" });
@@ -147,6 +160,7 @@ export class AcpRunner extends ExternalRunner {
       const { stopReason } = await connection.agent.request(acp.methods.agent.session.prompt, {
         sessionId: this.#sessionId, prompt: [{ type: "text", text: prompt }],
       });
+      await this.#updates;
       if (stopReason === "refusal") return { status: "refused", text: this.#answer, detail: `${this.#name} declined this request.` };
       if (stopReason === "max_tokens" || stopReason === "max_turn_requests") return { status: "limit", text: this.#answer, detail: `${this.#name} reached its limit.` };
       return { status: stopReason === "cancelled" ? "stopped" : "completed", text: this.#answer };

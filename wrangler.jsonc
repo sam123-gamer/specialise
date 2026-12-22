@@ -1,0 +1,11 @@
+// Serves the SPECIALISE website from Cloudflare as a Worker with static assets.
+// Build the files first with `npm run site:build`, then `npx wrangler deploy`.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "specialise",
+  "compatibility_date": "2026-12-22",
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "404-page"
+  }
+}

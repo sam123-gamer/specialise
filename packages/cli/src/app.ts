@@ -1,13 +1,16 @@
 /** Connects the keyboard, the engine and the screen. */
 import { totalmem } from "node:os";
 import {
-  AnthropicProvider, CATALOG, connect, listModels, looksLikeKey, needsKey, Ollama, OLLAMA_DOWNLOADS, saveSettings, Session, settingsFor,
+  remember, recall, withMemory, AnthropicProvider, CATALOG, connect, listModels, looksLikeKey, needsKey, Ollama, OLLAMA_DOWNLOADS, saveSettings, Session, settingsFor,
   type Access, type Approval as Decision, type CatalogEntry, type Credentials, type EngineEvent,
-  type KeyStore, type ModelInfo, type ProposedAction, type Provider, type Settings,
+  type KeyStore, type ModelInfo, type PlanStep, type ProposedAction, type Provider, type Settings, type Usage,
 } from "@specialise/engine";
 import { Editor, type Key } from "./editor.ts";
 import type { Frame } from "./screen.ts";
-import { filterOptions, render, type Dialog, type Item, type Option, type State, type View } from "./view.ts";
+import {
+  count, filterOptions, render, tokenSummary,
+  type Dialog, type Item, type Option, type State, type SubAgent, type Tokens, type View,
+} from "./view.ts";
 
 /** Where frames go. The real one is Screen; tests use their own. */
 export interface Display {
@@ -42,6 +45,29 @@ const FRAME_MS = 33;
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
+/** How much reasoning or text is kept for the one-line status. */
+const KEEP_CHARS = 400;
+
+const noTokens = (): Tokens => ({ input: 0, output: 0, reported: false });
+
+function addUsage(tokens: Tokens, usage: Usage | null): void {
+  if (!usage) return;
+  tokens.input += usage.input + usage.cacheRead + usage.cacheWrite;
+  tokens.output += usage.output;
+  tokens.reported = true;
+}
+
+/** The steps of an update_plan call, if they are what the tool accepts. */
+function planOf(input: unknown): PlanStep[] | null {
+  const steps = (input as { steps?: unknown } | null)?.steps;
+  if (!Array.isArray(steps) || steps.length === 0) return null;
+  const valid = steps.every((step: unknown) => {
+    const { text, status } = (step ?? {}) as { text?: unknown; status?: unknown };
+    return typeof text === "string" && (status === "pending" || status === "active" || status === "done");
+  });
+  return valid ? (steps as PlanStep[]).map(({ text, status }) => ({ text, status })) : null;
+}
+
 export class App {
   readonly #options: AppOptions;
   readonly #settings: Settings;
@@ -63,6 +89,10 @@ export class App {
   #quitting = false;
   /** Cancels whatever the open dialog is waiting for. */
   #dialogWork: AbortController | null = null;
+  /** Sub-agents still running, by id. */
+  readonly #agents = new Map<string, SubAgent>();
+  /** Plans asked for but not yet accepted by the tool, by call id. */
+  readonly #plans = new Map<string, PlanStep[]>();
 
   constructor(options: AppOptions) {
     this.#options = options;
@@ -70,7 +100,8 @@ export class App {
     this.#env = options.env ?? process.env;
     this.state = {
       folder: options.folder, provider: null, model: null, items: [], composer: new Editor(), scroll: 0,
-      expanded: false, busy: false, engine: "idle", elapsed: 0, tick: 0, approval: null, dialog: null, hint: null,
+      expanded: false, busy: false, engine: "idle", elapsed: 0, thinking: "", plan: null, tokens: noTokens(),
+      tick: 0, approval: null, dialog: null, hint: null,
     };
   }
 
@@ -209,6 +240,9 @@ export class App {
       this.#hint("It will see that before its next step.");
       return;
     }
+    let message: string;
+    try { message = withMemory("engine", state.folder, prompt); }
+    catch (error) { state.composer.text = prompt; this.#hint(messageOf(error)); return; }
     state.busy = true;
     state.elapsed = 0;
     this.#startedAt = Date.now();
@@ -217,7 +251,7 @@ export class App {
       state.elapsed = Math.floor((Date.now() - this.#startedAt) / 1000);
       this.draw();
     }, 100);
-    this.#running = this.#session.send(prompt).finally(() => {
+    this.#running = this.#session.send(message).finally(() => {
       if (this.#ticker) clearInterval(this.#ticker);
       state.busy = false;
       this.#running = null;
@@ -227,7 +261,7 @@ export class App {
 
   // Approvals
 
-  #approve = (proposal: ProposedAction, signal: AbortSignal): Promise<Decision> =>
+  #approve = (proposal: ProposedAction, signal: AbortSignal, from: { agent?: string }): Promise<Decision> =>
     new Promise((resolve, reject) => {
       const settle = () => {
         this.#decide = null;
@@ -244,7 +278,8 @@ export class App {
         settle();
         resolve(decision);
       };
-      this.state.approval = { proposal, choice: 0, scroll: 0 };
+      const agent = from.agent === undefined ? undefined : this.#agents.get(from.agent)?.title ?? `sub-agent ${from.agent}`;
+      this.state.approval = { proposal, choice: 2, scroll: 0, ...(agent === undefined ? {} : { agent }) };
       const now = Date.now();
       this.#armedAt = now - this.#lastKeyAt < SETTLE_MS ? now + SETTLE_MS : now + SETTLE_MS / 2;
       this.draw();
@@ -266,15 +301,29 @@ export class App {
   // What the engine reports
 
   #onEvent = (event: EngineEvent): void => {
-    if (event.agent !== undefined) return; // A sub-agent shows as one line. Its questions still appear.
-    const { items } = this.state;
+    const { state } = this;
+    if (event.type === "model_answered") addUsage(state.tokens, event.usage);
+    if (event.agent !== undefined) {
+      const agent = this.#agents.get(event.agent);
+      if (agent) this.#onAgentEvent(agent, event);
+      return this.draw();
+    }
+    const { items } = state;
     const last = items.at(-1);
     const tool = (id: string) => items.findLast((item) => item.type === "tool" && item.callId === id) as Extract<Item, { type: "tool" }> | undefined;
     switch (event.type) {
-      case "run_started": items.push({ type: "user", text: event.prompt }); break;
+      case "run_started":
+        items.push({ type: "user", text: event.prompt });
+        Object.assign(state, { plan: null, thinking: "", tokens: noTokens() });
+        break;
       case "steered": items.push({ type: "user", text: event.text }); break;
-      case "state": this.state.engine = event.state; break;
+      case "state":
+        state.engine = event.state;
+        state.thinking = "";
+        break;
+      case "thinking": state.thinking = (state.thinking + event.text).slice(-KEEP_CHARS); break;
       case "text":
+        state.thinking = "";
         if (last?.type === "assistant") last.text += event.text;
         else items.push({ type: "assistant", text: event.text });
         break;
@@ -282,7 +331,21 @@ export class App {
       case "retrying":
         this.#note(`${event.reason.replace(/[^.!?]$/, "$&.")} Trying again in ${Math.ceil(event.delayMs / 1000)}s.`, "info");
         break;
-      case "tool_requested": items.push({ type: "tool", callId: event.call.id, name: event.call.name }); break;
+      case "tool_requested":
+        // The plan shows as a checklist, so its calls don't need a line of their own.
+        if (event.call.name === "update_plan") this.#requestPlan(event.call.id, event.call.input);
+        else items.push({ type: "tool", callId: event.call.id, name: event.call.name });
+        break;
+      case "agent_started": {
+        const agent: SubAgent = {
+          id: event.id, title: event.title, steps: [], status: "running", state: "thinking",
+          thinking: "", said: "", plan: null, tokens: noTokens(), version: 0,
+        };
+        this.#agents.set(event.id, agent);
+        const item = tool(event.callId);
+        if (item) item.agent = agent;
+        break;
+      }
       case "approval_requested":
       case "tool_started": {
         const item = tool(event.callId);
@@ -290,17 +353,25 @@ export class App {
         break;
       }
       case "tool_finished": {
+        const plan = this.#finishPlan(event.callId, event.isError);
+        if (plan) state.plan = plan;
         const item = tool(event.callId);
         if (item) Object.assign(item, { output: event.output, isError: event.isError });
         break;
       }
-      case "run_finished":
+      case "run_finished": {
         if (event.status === "stopped") this.#note("Stopped.", "info");
         else if (event.status !== "completed") {
           const detail = event.detail ?? "It couldn't finish.";
           this.#note(/answered 40[13]/.test(detail) ? `${detail}\nPress Ctrl+P to change the key.` : detail, "bad");
         }
+        const seconds = Math.round((Date.now() - this.#startedAt) / 1000);
+        const { input, output } = state.tokens;
+        this.#note(tokenSummary(state.tokens)
+          ? `Took ${seconds}s and ${count(input + output)} tokens: ${count(input)} in, ${count(output)} out.`
+          : `Took ${seconds}s.`, "quiet");
         break;
+      }
       case "compacted": this.#note("The conversation was getting long, so it was condensed.", "info"); break;
       case "undone": {
         const { restored, skipped } = event;
@@ -312,7 +383,65 @@ export class App {
     this.draw();
   };
 
-  #note(text: string, tone: "info" | "good" | "bad"): void {
+  /** A sub-agent's events go under its delegate step. */
+  #onAgentEvent(agent: SubAgent, event: EngineEvent): void {
+    agent.version += 1;
+    const step = (id: string) => agent.steps.findLast((item) => item.type === "tool" && item.callId === id) as Extract<Item, { type: "tool" }> | undefined;
+    const key = (callId: string) => `${agent.id}/${callId}`;
+    switch (event.type) {
+      case "state":
+        agent.state = event.state;
+        agent.thinking = "";
+        break;
+      case "thinking": agent.thinking = (agent.thinking + event.text).slice(-KEEP_CHARS); break;
+      case "text":
+        agent.thinking = "";
+        agent.said = (agent.said + event.text).slice(-KEEP_CHARS);
+        break;
+      case "turn_discarded": agent.said = ""; break;
+      case "model_answered": addUsage(agent.tokens, event.usage); break;
+      case "steered": agent.steps.push({ type: "note", text: `Your guidance: ${event.text}`, tone: "info" }); break;
+      case "retrying": agent.steps.push({ type: "note", text: `${event.reason.replace(/[^.!?]$/, "$&.")} Trying again.`, tone: "info" }); break;
+      case "compacted": agent.steps.push({ type: "note", text: "Its conversation was condensed to fit.", tone: "info" }); break;
+      case "tool_requested":
+        agent.said = "";
+        if (event.call.name === "update_plan") this.#requestPlan(key(event.call.id), event.call.input);
+        else agent.steps.push({ type: "tool", callId: event.call.id, name: event.call.name });
+        break;
+      case "approval_requested":
+      case "tool_started": {
+        const item = step(event.callId);
+        if (item) item.proposal = event.proposal;
+        break;
+      }
+      case "tool_finished": {
+        const plan = this.#finishPlan(key(event.callId), event.isError);
+        if (plan) agent.plan = plan;
+        const item = step(event.callId);
+        if (item) Object.assign(item, { output: event.output, isError: event.isError });
+        break;
+      }
+      case "run_finished":
+        agent.status = event.status;
+        agent.state = "idle";
+        this.#agents.delete(agent.id);
+        break;
+    }
+  }
+
+  #requestPlan(key: string, input: unknown): void {
+    const plan = planOf(input);
+    if (plan) this.#plans.set(key, plan);
+  }
+
+  /** The plan, once the tool has accepted it. */
+  #finishPlan(key: string, isError: boolean): PlanStep[] | null {
+    const plan = this.#plans.get(key) ?? null;
+    this.#plans.delete(key);
+    return isError ? null : plan;
+  }
+
+  #note(text: string, tone: Extract<Item, { type: "note" }>["tone"]): void {
     this.state.items.push({ type: "note", text, tone });
     this.draw();
   }
@@ -330,6 +459,8 @@ export class App {
     this.#dialogWork?.abort();
     this.#dialogWork = null;
     this.state.dialog = null;
+    // Keys pressed in a window were meant for it, not for a question waiting behind it.
+    if (this.state.approval) this.#armedAt = Math.max(this.#armedAt, Date.now() + SETTLE_MS);
     this.draw();
   }
 
@@ -375,8 +506,11 @@ export class App {
     return dialog;
   }
 
-  #ask(title: string, help: string, secret: boolean, submit: (text: string) => void, error?: string): void {
-    this.#open({ kind: "input", title, help, secret, value: new Editor(), submit, ...(error === undefined ? {} : { error }) });
+  #ask(title: string, help: string, secret: boolean, submit: (text: string) => void, error?: string, action?: string): void {
+    this.#open({
+      kind: "input", title, help, secret, value: new Editor(), submit,
+      ...(error === undefined ? {} : { error }), ...(action === undefined ? {} : { action }),
+    });
   }
 
   #openMenu(): void {
@@ -393,6 +527,14 @@ export class App {
         { label: "Stop this task", tag: "Esc", pick: then(() => this.#session?.stop()) },
         { label: paused ? "Carry on" : "Pause before the next step", pick: then(() => (paused ? this.#session?.resume() : this.#session?.pause())) },
       );
+      const running = this.#agents.size;
+      if (running > 0) {
+        const tag = `${running} running`;
+        options.push(
+          { label: "Stop a sub-agent", tag, detail: "The main agent is told and carries on.", pick: () => this.#pickAgent("Stop which sub-agent?", (agent) => this.#stopAgent(agent)) },
+          { label: "Guide a sub-agent", tag, detail: "Tell one sub-agent something before its next step.", pick: () => this.#pickAgent("Guide which sub-agent?", (agent) => this.#guide(agent)) },
+        );
+      }
     } else {
       options.push({ label: "Change model", tag: "Ctrl+O", pick: () => this.#openModels() });
       options.push({ label: "Change provider", tag: `${CATALOG.length} available`, pick: () => this.#openProviders() });
@@ -409,16 +551,77 @@ export class App {
         if (saved) options.push({ label: `Forget the ${entry.name} key`, pick: then(() => void this.#forget(entry)) });
       }
     }
+    if (state.plan || state.busy) {
+      const { plan } = state;
+      const done = plan?.filter(({ status }) => status === "done").length ?? 0;
+      options.push({ label: "Show the plan", ...(plan ? { tag: `${done} of ${plan.length} done` } : {}), pick: () => this.#open({ kind: "plan" }) });
+    }
     options.push(
+      { label: "Save a project note", tag: "spc", pick: () => this.#ask("Save a project note", "Visible to agents here. Leave out secrets.", false, text => {
+        this.#closeDialog();
+        try { this.#hint("Saved note #" + remember(state.folder, text)); }
+        catch (error) { this.#hint(messageOf(error)); }
+      }) },
+      { label: "Browse shared memory", tag: "spc", pick: () => {
+        try {
+          const notes = recall(state.folder);
+          if (!notes.length) { this.#closeDialog(); this.#hint("No notes yet. Use Save a project note."); return; }
+          this.#list("Shared memory", "Search · Enter inserts a note for review", notes.map(note => ({
+            label: note.body, detail: "Insert into your draft. Review before sending.", tag: note.folder ? "project" : "device",
+            pick: then(() => state.composer.insert(note.body)),
+          })));
+        } catch (error) { this.#closeDialog(); this.#hint(messageOf(error)); }
+      } },
       { label: "Keyboard shortcuts", pick: () => this.#open({ kind: "help" }) },
       { label: "Quit", tag: "Ctrl+C", pick: then(() => void this.quit()) },
     );
     this.#list("Menu", "Type to search", options);
   }
 
+  #pickAgent(title: string, act: (agent: SubAgent) => void): void {
+    const agents = [...this.#agents.values()];
+    if (agents.length === 0) {
+      this.#closeDialog();
+      return this.#hint("No sub-agents are running now.");
+    }
+    this.#list(title, "Type to search", agents.map((agent) => {
+      const doing = agent.steps.findLast((step) => step.type === "tool");
+      const plan = agent.plan && `${agent.plan.filter(({ status }) => status === "done").length} of ${agent.plan.length}`;
+      const steps = agent.steps.filter((step) => step.type === "tool" && step.output !== undefined).length;
+      return {
+        label: agent.title,
+        tag: plan ?? `${steps} ${steps === 1 ? "step" : "steps"}`,
+        ...(doing?.type === "tool" && doing.proposal ? { detail: `Latest step: ${doing.proposal.target.split("\n")[0]}` } : {}),
+        pick: () => act(agent),
+      };
+    }));
+  }
+
+  #stopAgent(agent: SubAgent): void {
+    this.#closeDialog();
+    if (!this.#agents.has(agent.id)) return this.#hint("That sub-agent has already finished.");
+    this.#session?.stop(agent.id);
+    this.#hint("Stopping it. The main agent carries on.");
+  }
+
+  #guide(agent: SubAgent): void {
+    const help = "It sees this before its next step. The main agent doesn't.";
+    this.#ask(`Guidance for ${agent.title}`, help, false, (text) => {
+      if (text === "") return;
+      this.#closeDialog();
+      try {
+        this.#session?.steer(text, agent.id);
+        this.#hint("It will see that before its next step.");
+      } catch (error) {
+        this.#hint(messageOf(error));
+      }
+    }, undefined, "send");
+  }
+
   #startOver(): void {
     this.state.items = [];
     this.state.scroll = 0;
+    Object.assign(this.state, { plan: null, thinking: "", tokens: noTokens() });
     if (this.#provider && this.state.model) this.#session = this.#newSession(this.#provider, this.state.model);
   }
 

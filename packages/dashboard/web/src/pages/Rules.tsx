@@ -16,13 +16,29 @@ const actionName = (action: Rule["action"]) => ACTIONS.find(([id]) => id === act
 const effectName = (effect: Rule["effect"]) => EFFECTS.find(([id]) => id === effect)?.[1] ?? effect;
 
 export function Rules() {
+  const shell = useQuery("shellMode", {}, "rules");
   const query = useQuery("rules", {}, "rules");
   const [rule, setRule] = useState<Rule>({ effect: "allow", action: "shell", pattern: "" });
+  const [target, setTarget] = useState("");
+  const preview = useQuery(target ? "previewRule" : null, {action:rule.action, target}, "rules");
   const yours = query.data?.yours ?? [];
   const builtIn = query.data?.builtIn ?? [];
   const save = (rules: Rule[], done: string) => attempt(() => call("saveRules", { rules }), done);
   return (
     <Page title="Rules" lead="What agents may do alone, what they must ask about, and what they may never do. Changes apply at once.">
+      <section className="memo card">
+        <h2>Shell access</h2>
+        <p>Applies to new commands in Workbench, chat terminals and the built-in dashboard agent. External agents, direct file tools, local services and the standalone CLI keep their own permissions.</p>
+        {shell.data && <label>Execution mode <select value={shell.data.mode} onChange={e => {
+          const mode = e.target.value as Input<"setShellMode">["mode"];
+          void attempt(() => call("setShellMode",{mode}), "Shell policy updated");
+        }}>
+          <option value="standard">Standard: your system permissions</option>
+          {shell.data.isolation && <option value="readonly">Read-only: block writes and network</option>}
+          <option value="blocked">Block shell commands</option>
+        </select></label>}
+        <p className="quiet-text">Read-only uses the macOS sandbox. Commands can still read project files and system resources. Use a separate VM for untrusted code.</p>
+      </section>
       <section className="card">
         <header><h2>Add a rule</h2></header>
         <form className="rule-form" onSubmit={(event) => { event.preventDefault(); void save([...yours, rule], "Added the rule").then((ok) => { if (ok) setRule({ ...rule, pattern: "" }); }); }}>
@@ -33,6 +49,12 @@ export function Rules() {
         </form>
         {rule.effect === "allow" && rule.action === "shell" && <p className="hint">Allowed commands run without asking, with your account's access to files and the network. Commands that chain, redirect or run others inside them still ask.</p>}
         {rule.effect === "allow" && rule.action === "deploy" && <p className="hint">Matching deploys will go out without asking you.</p>}
+      </section>
+      <section className="card memo">
+        <h2>Test saved rules</h2>
+        <p>Check the selected action above without running anything. Unsaved changes are excluded.</p>
+        <TextField label={actionName(rule.action)} value={target} onChange={setTarget} placeholder="Enter a sample target" />
+        <output>{target && (preview.error ?? (preview.loading ? "Checking…" : preview.data && effectName(preview.data)))}</output>
       </section>
       <section>
         <h2>Your rules</h2>

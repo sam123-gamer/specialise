@@ -1,11 +1,16 @@
+import { dirname, join } from "node:path";
+import type { Email } from "@specialise/accounts";
 import { DEFAULT_RULES, type KeyStore, type Rule, type Settings } from "@specialise/engine";
+import { createAccounts } from "./account.ts";
 import { createApi } from "./api.ts";
 import { Chats } from "./chats.ts";
+import { createCliBridge, removeServiceFile, serviceFolder, writeServiceFile } from "./cli-bridge.ts";
 import { Connectors } from "./connectors.ts";
 import { Dns } from "./dns.ts";
 import { LocalServer } from "./http.ts";
 import { Models } from "./models.ts";
 import { Services, type ServiceAddresses } from "./services.ts";
+import { configureSignins, finishOpenRouter } from "./signins.ts";
 import { Store } from "./store.ts";
 import { serviceTools } from "./tools.ts";
 
@@ -19,12 +24,20 @@ export interface AppOptions {
   web: string;
   /** Other addresses for Vercel and Cloudflare, for tests. */
   addresses?: ServiceAddresses;
+  /** Where service.json goes, for `spc` to find the service. Tests set their own. */
+  serviceFolder?: string;
+  /** Where emails go before email is set up. Tests read codes from here. */
+  printMail?(email: Email, code?: string): void;
 }
 
 /** Puts the parts together and starts answering. */
 export async function startApp(options: AppOptions) {
   const { keys } = options;
   const store = new Store(options.database);
+  const account = await createAccounts({
+    database: options.database === ":memory:" ? ":memory:" : join(dirname(options.database), "accounts.db"),
+    keys, store, ...(options.printMail ? { print: options.printMail } : {}),
+  });
   let server: LocalServer | null = null;
   const broadcast: LocalServer["broadcast"] = (message) => server?.broadcast(message);
   const changed = (what: "connections" | "connectors" | "dns" | "deploys") => broadcast({ type: "changed", what });
@@ -42,12 +55,21 @@ export async function startApp(options: AppOptions) {
     tools: (chat) => [...serviceTools(services, dns, chat), ...connectors.tools()],
   });
 
+  const api = createApi({ store, chats, models, connectors, services, dns, rules, broadcast, keysSaved: keys.permanent, account });
+  const cli = createCliBridge({ api, secret: options.secret, port: () => server?.port ?? options.port, log: (title) => store.log("cli", title) });
+  // Under `node --test`, only write where a test asks, never over the real file.
+  const found = options.serviceFolder ?? (process.env.NODE_TEST_CONTEXT ? null : serviceFolder());
+
   server = new LocalServer({
-    port: options.port, secret: options.secret, web: options.web,
-    api: createApi({ store, chats, models, connectors, services, dns, rules, broadcast, keysSaved: keys.permanent }),
+    port: options.port, secret: options.secret, web: options.web, api, cli: cli.handle,
     finishSignIn: (params) => connectors.finishSignIn(params),
+    finishOpenRouter,
+    signedIn: (session) => account.accounts.session(session) !== null,
   });
   await server.listen();
+  // Without the file only `spc` is affected, so the service still starts.
+  if (found) await writeServiceFile(found, server.port, cli.key).catch((error: Error) => console.error("spc can't find this service:", error.message));
+  configureSignins({ base: () => `http://127.0.0.1:${server?.port ?? options.port}` });
   connectors.startAll();
   void services.restore();
 
@@ -55,10 +77,12 @@ export async function startApp(options: AppOptions) {
   return {
     port: running.port,
     async close() {
+      if (found) await removeServiceFile(found, cli.key).catch(() => {});
       await chats.closeAll();
       await connectors.closeAll();
       await running.close();
       store.close();
+      account.close();
     },
   };
 }

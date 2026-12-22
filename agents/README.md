@@ -1,6 +1,6 @@
 # SPECIALISE specialists
 
-Thirteen agents that build SPECIALISE and can later ship inside it as its starting workforce.
+Nineteen agents that build SPECIALISE and can later ship inside it as its starting workforce.
 
 | Agent | Person | Speciality |
 |---|---|---|
@@ -17,6 +17,12 @@ Thirteen agents that build SPECIALISE and can later ship inside it as its starti
 | `security-reviewer` | Viktor Salas | Finds routes to power the user didn't give |
 | `test-engineer` | Wren Adeyemi | Tests and the coding benchmark |
 | `code-reviewer` | Dmitri Lowe | Finds real defects in changes |
+| `account-builder` | Ines Varga | Accounts, sign-in codes and sessions |
+| `onboarding-builder` | Theo Lindqvist | First run and automatic setup |
+| `machine-builder` | Priya Nandakumar | This computer, live readings and agent stats |
+| `signin-builder` | Mateo Brandt | Signing in to agents and models without keys |
+| `hosting-builder` | Kenji Moreau | Hosting, deploys, DNS and registrars |
+| `polish-builder` | Sofia Kerr | Fixes and consistency across screens |
 
 ## Files
 

@@ -4,6 +4,7 @@ import { lstat, readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { isSensitive, Workspace } from "@specialise/engine";
+import { plainShapeErrors, sendLimited } from "./rate-limit.ts";
 import { z } from "zod";
 import type { Deployment, VercelProject } from "../shared/types.ts";
 
@@ -59,7 +60,8 @@ export async function deployFiles(folder: string): Promise<{ paths: string[]; le
   const paths: string[] = [];
   const left: string[] = [];
   for (const path of listed) {
-    if (/(^|\/)(node_modules|\.git|\.vercel)\//.test(path)) continue;
+    // Dot folders (.aws, .ssh, .git, .vercel...) never go up, except .well-known.
+    if (/(^|\/)node_modules\//.test(path) || path.split("/").slice(0, -1).some((part) => part.startsWith(".") && part !== ".well-known")) continue;
     if (isSensitive(path)) {
       left.push(path);
       continue;
@@ -89,7 +91,7 @@ export class Vercel {
     const url = new URL(path, this.#base);
     if (this.#team && options.team !== false) url.searchParams.set("teamId", this.#team);
     const body = options.raw ? new Uint8Array(options.raw) : options.json === undefined ? undefined : JSON.stringify(options.json);
-    const response = await fetch(url, {
+    const response = await sendLimited("Vercel", () => fetch(url, {
       method, redirect: "error", signal: AbortSignal.timeout(60_000),
       headers: {
         authorization: `Bearer ${this.#token}`,
@@ -99,8 +101,10 @@ export class Vercel {
       ...(body === undefined ? {} : { body }),
     }).catch((cause: unknown) => {
       throw new Error("Couldn't reach Vercel. Check your connection.", { cause });
+    }));
+    const text = await response.text().catch((cause: unknown) => {
+      throw new Error("Couldn't reach Vercel. Check your connection.", { cause });
     });
-    const text = await response.text();
     let parsed: unknown = null;
     try {
       parsed = text === "" ? null : JSON.parse(text);
@@ -119,16 +123,39 @@ export class Vercel {
     return user.username ?? user.name ?? "your account";
   }
 
+  async #pages(path: string, field: "projects" | "teams") {
+    const items: unknown[] = [];
+    const seen = new Set<number>();
+    let cursor = "";
+    for (;;) {
+      const answer = await this.#call("GET", path + cursor, { team: field === "projects" });
+      if (Array.isArray(answer)) return items.concat(answer);
+      const data = z.object({
+        projects: z.array(z.unknown()).optional(), teams: z.array(z.unknown()).optional(),
+        pagination: z.object({ next: z.number().nullish() }).nullish(),
+      }).safeParse(answer).data;
+      const rows = data?.[field];
+      if (!rows) throw new Error("Vercel sent an answer in an unknown format.");
+      items.push(...rows);
+      const next = data?.pagination?.next;
+      if (next == null) return items;
+      if (seen.has(next)) throw new Error("Vercel returned a repeated page.");
+      seen.add(next);
+      cursor = "&until=" + next;
+    }
+  }
+
   async teams(): Promise<{ id: string; name: string }[]> {
-    const { teams } = z.object({ teams: z.array(z.object({ id: z.string(), name: z.string().nullish(), slug: z.string() })) }).parse(await this.#call("GET", "/v2/teams?limit=50", { team: false }));
+    const teams = z.array(z.object({ id: z.string(), name: z.string().nullish(), slug: z.string() })).parse(await this.#pages("/v2/teams?limit=50", "teams"));
     return teams.map(({ id, name, slug }) => ({ id, name: name ?? slug }));
   }
 
   async projects(): Promise<VercelProject[]> {
-    const answer = await this.#call("GET", "/v10/projects?limit=100");
-    const list = Array.isArray(answer) ? answer : z.object({ projects: z.array(z.unknown()) }).parse(answer).projects;
+    const list = await this.#pages("/v10/projects?limit=100", "projects");
     return list.map((item) => {
-      const { id, name, framework, updatedAt, targets } = ProjectShape.parse(item);
+      const parsed = ProjectShape.safeParse(item);
+      if (!parsed.success) throw new Error("Vercel sent an answer in an unknown format.");
+      const { id, name, framework, updatedAt, targets } = parsed.data;
       const live = targets?.production?.alias?.[0] ?? targets?.production?.url ?? null;
       return { id, name, framework: framework ?? null, updatedAt: updatedAt ?? 0, live: live && `https://${live}` };
     });
@@ -224,3 +251,5 @@ export class Vercel {
     await this.#call("DELETE", `/v9/projects/${encodeURIComponent(project)}/env/${encodeURIComponent(id)}`);
   }
 }
+
+plainShapeErrors("Vercel", Vercel);

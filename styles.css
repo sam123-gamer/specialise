@@ -202,6 +202,7 @@ footer span:first-child{font-weight:700}footer span:last-child{color:var(--fg-so
 .dock button[aria-pressed=true]{background:#fff;color:var(--ink)}
 .dock [data-act=pause]{min-width:78px}
 html:not(.js) .dock{display:none}
+.dock button[hidden]{display:none}
 .paused *{animation-play-state:paused!important}
 
 @media (max-width:1000px){
@@ -240,6 +241,18 @@ html:not(.js) .dock{display:none}
 @media (prefers-reduced-motion:reduce){
   html{scroll-behavior:auto}
   #flow.live .flowing{animation:none}
-  .dock{display:none}
 }
 @media print{.js [data-b]{opacity:1!important}.dock,.ask,#stage,#dust{display:none}}
+
+#install{margin:6vw auto;padding:clamp(24px,5vw,72px);width:min(92%,1280px);display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:6vw;background:#101815;color:#eeeae0;border-radius:28px;position:relative}
+#install .h{font-size:clamp(38px,5vw,76px);line-height:1;color:inherit}
+#install p{margin:20px 0;line-height:1.55;color:#c1cdc4}
+#install .btn{background:#a3d6c0;color:#101815}
+#install pre{font:16px/1.7 monospace;background:#202c28;padding:18px;border-radius:12px;overflow:auto}
+#install>div{min-width:0}
+@media(max-width:780px){#install{grid-template-columns:1fr}}
+
+html{scroll-padding-bottom:var(--pad,96px)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.hint{display:block;margin-top:6px;font-size:14px;opacity:.75}
+.crew-note:empty{display:none}

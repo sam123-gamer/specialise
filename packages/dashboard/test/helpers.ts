@@ -54,6 +54,19 @@ export async function until<T>(check: () => T | undefined | false | null | Promi
   }
 }
 
+/** Makes an account and signs it in, the way the page does. Returns the session for the header. */
+export async function signUp(url: string, secret: string, mail: { text: string }[]): Promise<string> {
+  const post = async (name: string, input: unknown) => {
+    const response = await fetch(`${url}/api/${name}`, { method: "POST", headers: { authorization: `Bearer ${secret}` }, body: JSON.stringify(input) });
+    const body = await response.json() as any;
+    if (!response.ok) throw new Error(body.error);
+    return body;
+  };
+  const { challenge } = await post("signUp", { email: "tester@example.com", name: "Tester", password: "a long test passphrase" });
+  const code = /\b(\d{6})\b/.exec(mail.at(-1)?.text ?? "")?.[1];
+  return (await post("verifyCode", { challenge, code })).session;
+}
+
 export const collector = () => {
   const messages: Live[] = [];
   return { messages, broadcast: (message: Live) => void messages.push(structuredClone(message)) };

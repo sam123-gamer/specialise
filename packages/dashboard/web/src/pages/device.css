@@ -1,0 +1,13 @@
+.device-list{max-height:55vh;overflow:auto;overflow-wrap:anywhere}.device-list .memo-line{padding:9px 4px;border-bottom:1px solid var(--line);font:13px var(--code)}
+
+.segmented{display:inline-flex;max-width:100%;overflow-x:auto;padding:3px;gap:2px;background:var(--well);border-radius:var(--radius-m);margin-bottom:16px}
+.segmented button{appearance:none;border:0;background:transparent;color:var(--soft);font:500 var(--text-s) var(--font);padding:7px 14px;border-radius:var(--radius-s);cursor:pointer;white-space:nowrap}
+.segmented button:hover{color:var(--ink)}
+.segmented button[aria-pressed=true]{background:var(--card);color:var(--ink);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.18)}
+.segmented button:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+.device-block{margin-bottom:20px}
+.device-block>h2{font-size:var(--text-m);margin-bottom:12px}
+.device-block .machine-quiet{margin-bottom:12px}
+.device-list.short{max-height:none}
+.device-path{color:var(--soft);font:12px var(--code);overflow-wrap:anywhere}
+.device-block .memo-line{display:flex;flex-wrap:wrap;align-items:center;gap:10px}

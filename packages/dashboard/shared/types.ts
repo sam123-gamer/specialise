@@ -75,6 +75,7 @@ export interface AgentInfo {
   installed: boolean;
   version?: string;
   signedIn?: boolean;
+  executable?: string;
   /** How to install it or sign in. */
   help: string;
   docs: string;
@@ -194,5 +195,28 @@ export type Live =
   | { type: "event"; chatId: string; event: ChatEvent }
   | { type: "approvals"; approvals: Approval[] }
   /** Something outside chats changed, so any page showing it should ask again. */
-  | { type: "changed"; what: "connections" | "connectors" | "dns" | "deploys" | "projects" | "rules" }
-  | { type: "download"; model: string; status: string; completed: number; total: number; error?: string };
+  | { type: "changed"; what: "connections" | "connectors" | "dns" | "deploys" | "projects" | "rules" | "usage" | "hosts" | "signins" | "account" }
+  /** A reading of how busy the computer is. */
+  | { type: "machine"; sample: import("./machine.ts").MachineSample }
+  /** A deploy from the deploy page: a line of its log, or how it ended. */
+  | { type: "deploy"; session: string; line?: string; state: "running" | "done" | "failed"; url?: string }
+  | { type: "download"; model: string; status: string; completed: number; total: number; error?: string }
+  /** Output from the user's own command in a chat's Terminal tab. `at` is where `text` starts in the whole output. */
+  | { type: "terminal"; chatId: string; run: string; at: number; text: string; ended?: TerminalEnd };
+
+export interface TerminalEnd {
+  /** The exit code, or null when it was ended by a signal. */
+  code: number | null;
+  reason: "exited" | "stopped" | "timeout" | "limit" | "failed";
+  seconds: number;
+  problem?: string;
+}
+
+export interface TerminalRun {
+  id: string;
+  command: string;
+  folder: string;
+  startedAt: string;
+  output: string;
+  ended: TerminalEnd | null;
+}

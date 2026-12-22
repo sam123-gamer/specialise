@@ -1,28 +1,64 @@
-/* White, black and one blue. Blue means "you can act on this" or "this is happening now".
-   Red appears only for failures and deleting. Nothing else has a colour. */
+/* The website's own fonts, from files (the page's protection blocks data: fonts). */
+@font-face{font-family:Anybody;src:url(../fonts/anybody.woff2) format("woff2");font-weight:100 900;font-stretch:50% 150%;font-display:swap}
+@font-face{font-family:Schibsted;src:url(../fonts/schibsted.woff2) format("woff2");font-weight:400 900;font-display:swap}
+
+/* The website's colours: white, greys, near-black and one blue. Red is only for failures and deleting,
+   green only for added lines and "+N" counts. Dark is the showcase. */
 :root{
-  --ground:#f5f5f7; --card:#fff; --well:#f5f5f7; --raise:#fafafc;
+  /* Surfaces */
+  --ground:#ffffff; --side:#f5f5f7; --bar:#ffffff; --card:#ffffff; --well:#f5f5f7; --raise:#e8e8ed;
+  --hover:rgba(0,0,0,.05); --pick:#e8e8ed; --field-fill:#ffffff;
+  /* Text */
   --ink:#1d1d1f; --soft:#6e6e73; --faint:#86868b;
-  --line:rgba(0,0,0,.09); --edge:rgba(0,0,0,.2); --field:rgba(0,0,0,.46);
-  --blue:#0066cc; --blue-hover:#0071e3; --focus:#0071e3; --link:#0066cc; --tint:rgba(0,102,204,.09); --on-blue:#fff;
-  --solid:#1d1d1f; --on-solid:#fff;
-  --bad:#d70015; --bad-tint:rgba(215,0,21,.07);
-  --added:rgba(0,102,204,.1); --removed:rgba(0,0,0,.07);
-  --glass:rgba(245,245,247,.78); --scrim:rgba(0,0,0,.36);
-  --radius-s:8px; --radius-m:11px; --radius:18px; --pill:999px;
-  --font:system-ui,-apple-system,"SF Pro Text",Inter,"Segoe UI",sans-serif;
+  /* Lines: hairline, stronger edge, and the 3:1 boundary fields need */
+  --line:#e8e8ed; --edge:#d2d2d7; --field:#949498;
+  /* Blue: #0071e3 for buttons and focus, #0066cc for links */
+  --accent:#0071e3; --accent-hover:#0066cc; --on-accent:#ffffff; --focus:#0071e3; --link:#0066cc;
+  --tint:rgba(0,113,227,.09); --mark:#0071e3;
+  --solid:#1d1d1f; --on-solid:#f5f5f7;
+  --good:#248a3d; --bad:#d70015; --bad-tint:rgba(215,0,21,.07);
+  --added:rgba(36,138,61,.1); --added-ink:#1e7a35; --removed:rgba(215,0,21,.08); --removed-ink:#c00013;
+  --glass:rgba(255,255,255,.78); --scrim:rgba(0,0,0,.28);
+  --shadow:0 1px 2px rgba(0,0,0,.04);
+  --shadow-pop:0 0 0 1px rgba(0,0,0,.06),0 12px 40px rgba(0,0,0,.14);
+
+  /* Gradients, used with purpose: primary and send buttons, the brand mark, the empty start state's glow,
+     and the thin edge of a card waiting on the user. Never behind body text. */
+  --gradient-accent:linear-gradient(135deg,#2997ff 0%,#0071e3 46%,#0066cc 100%);
+  --gradient-accent-hover:linear-gradient(135deg,#0071e3 0%,#0066cc 100%);
+  --gradient-mark:linear-gradient(140deg,#2997ff 0%,#0066cc 100%);
+  --gradient-edge:linear-gradient(120deg,#2997ff,#0066cc 55%,#d2d2d7);
+  --glow:radial-gradient(closest-side,rgba(41,151,255,.16),rgba(0,113,227,.05) 55%,transparent);
+  --bevel:inset 0 1px 0 rgba(255,255,255,.22),0 1px 2px rgba(0,60,140,.25);
+
+  /* Shape */
+  --radius-s:6px; --radius-m:10px; --radius:14px; --radius-l:16px; --pill:999px;
+  --side-width:268px; --side-narrow:60px; --bar-height:44px;
+
+  /* Type: Schibsted for everything you read, Anybody for the brand, page titles and big numbers. */
+  --font:Schibsted,system-ui,-apple-system,"Segoe UI",sans-serif;
+  --display:Anybody,Schibsted,"Arial Black",sans-serif;
   --code:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  --text-xs:12px; --text-s:13px; --text:14px; --text-m:15px; --text-l:17px; --title:26px; --number:30px;
+
   --ease:cubic-bezier(.25,.1,.25,1); --spring:cubic-bezier(.2,.8,.2,1);
   color-scheme:light;
 }
 :root[data-theme=dark]{
-  --ground:#000; --card:#1c1c1e; --well:#2a2a2c; --raise:#242426;
-  --ink:#f5f5f7; --soft:#a1a1a6; --faint:#8e8e93;
-  --line:rgba(255,255,255,.12); --edge:rgba(255,255,255,.26); --field:rgba(255,255,255,.42);
-  --blue:#0071e3; --blue-hover:#0064c8; --focus:#2997ff; --link:#2997ff; --tint:rgba(41,151,255,.16);
+  --ground:#000000; --side:#1d1d1f; --bar:#000000; --card:#1d1d1f; --well:#2a2a2c; --raise:#2a2a2c;
+  --hover:rgba(255,255,255,.06); --pick:#3a3a3c; --field-fill:#1d1d1f;
+  --ink:#f5f5f7; --soft:#a1a1a6; --faint:#86868b;
+  --line:#2a2a2c; --edge:#3a3a3c; --field:#6e6e73;
+  --accent:#0071e3; --accent-hover:#0066cc; --on-accent:#ffffff; --focus:#2997ff; --link:#2997ff;
+  --tint:rgba(41,151,255,.15); --mark:#2997ff;
   --solid:#f5f5f7; --on-solid:#1d1d1f;
-  --bad:#ff6961; --bad-tint:rgba(255,105,97,.13);
-  --added:rgba(41,151,255,.18); --removed:rgba(255,255,255,.1);
-  --glass:rgba(0,0,0,.72); --scrim:rgba(0,0,0,.6);
+  --good:#30d158; --bad:#ff453a; --bad-tint:rgba(255,69,58,.12);
+  --added:rgba(48,209,88,.12); --added-ink:#30d158; --removed:rgba(255,69,58,.13); --removed-ink:#ff6961;
+  --glass:rgba(29,29,31,.8); --scrim:rgba(0,0,0,.6);
+  --shadow:none;
+  --shadow-pop:0 0 0 1px rgba(255,255,255,.08),0 16px 48px rgba(0,0,0,.6);
+  --gradient-edge:linear-gradient(120deg,#2997ff,#0066cc 55%,#3a3a3c);
+  --glow:radial-gradient(closest-side,rgba(41,151,255,.24),rgba(0,102,204,.09) 55%,transparent);
+  --bevel:inset 0 1px 0 rgba(255,255,255,.2),0 1px 2px rgba(0,0,0,.5);
   color-scheme:dark;
 }

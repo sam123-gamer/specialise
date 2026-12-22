@@ -18,3 +18,8 @@ export { commandEnvironment } from "./tools/shell.ts";
 export { Checkpoints } from "./checkpoints.ts";
 export { Ollama, OLLAMA_DOWNLOADS, OllamaProvider, defaultContext } from "./providers/ollama.ts";
 export type { ModelInfo } from "./providers/models.ts";
+
+export * from "./memory.ts";
+export * from "./optimization.ts";
+export * from "./isolation.ts";
+export { makeShell } from "./tools/shell.ts";

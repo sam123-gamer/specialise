@@ -1,20 +1,21 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ChatEvent, Live, Overview } from "../../shared/types.ts";
-import { call, follow, SignedOut, type Input, type Output } from "./api.ts";
+import { call, follow, NeedsAccount, onLost, SignedOut, type Input, type Output } from "./api.ts";
 import { Transcript } from "./transcript.ts";
 
 type Topic = Extract<Live, { type: "changed" }>["what"];
 type Download = Extract<Live, { type: "download" }>;
 
 export interface AppState extends Overview {
-  connection: "starting" | "open" | "lost" | "signed-out";
+  connection: "starting" | "open" | "lost" | "signed-out" | "needs-account";
   downloads: Record<string, Download>;
   toast: { text: string; bad: boolean } | null;
 }
 
-let state: AppState = {
+const EMPTY: AppState = {
   connection: "starting", chats: [], approvals: [], projects: [], keysSaved: true, defaults: { provider: null, model: null, folder: null }, downloads: {}, toast: null,
 };
+let state: AppState = EMPTY;
 const listeners = new Set<() => void>();
 const topics = new Map<Topic | "reconnected", Set<() => void>>();
 const watchers = new Map<string, Set<(event: ChatEvent) => void>>();
@@ -30,7 +31,15 @@ const on = <K, V>(map: Map<K, Set<V>>, key: K, value: V) => {
   return () => void all.delete(value);
 };
 
+/** Hears every live message. The Terminal tab uses it for its output. */
+const hearers = new Set<(message: Live) => void>();
+export const hear = (listener: (message: Live) => void): (() => void) => {
+  hearers.add(listener);
+  return () => void hearers.delete(listener);
+};
+
 function receive(message: Live): void {
+  for (const listener of hearers) listener(message);
   switch (message.type) {
     case "chat": {
       const others = state.chats.filter(({ id }) => id !== message.chat.id);
@@ -54,22 +63,48 @@ export async function refresh(): Promise<void> {
   set(overview);
 }
 
+// The live connection. Each start() replaces the one before, so it starts again cleanly after signing in.
+let run = 0;
+let current: AbortController | null = null;
+
+/** Follows the service until the page signs out or loses its key, reconnecting when the connection drops. */
 export async function start(): Promise<void> {
-  for (;;) {
+  const mine = run += 1;
+  current?.abort();
+  set({ connection: "starting" });
+  while (mine === run) {
+    const controller = current = new AbortController();
     try {
       await follow(() => {
-        void refresh().then(() => {
+        refresh().then(() => {
+          if (mine !== run) return;
           set({ connection: "open" });
           tell("reconnected");
-        });
-      }, receive);
+        }, () => {}); // A failed first load shows up as the connection dropping, or as signing out.
+      }, receive, controller.signal);
     } catch (error) {
-      if (error instanceof SignedOut) return set({ connection: "signed-out" });
+      if (mine !== run) return;
+      if (error instanceof SignedOut) return stop("signed-out");
+      if (error instanceof NeedsAccount) return stop("needs-account");
     }
+    if (mine !== run) return;
     set({ connection: "lost" });
     await new Promise((resolve) => setTimeout(resolve, 1500));
   }
 }
+
+/** Ends the live connection and forgets what it showed, so the next person to sign in starts clean. */
+export function stop(connection: "signed-out" | "needs-account"): void {
+  run += 1;
+  current?.abort();
+  current = null;
+  if (state.connection === connection) return;
+  clearTimeout(toastTimer);
+  state = { ...EMPTY, connection };
+  for (const listener of listeners) listener();
+}
+// Any request that finds the key or session gone ends the connection too.
+onLost((why) => { if (state.connection !== why) stop(why); });
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
@@ -119,7 +154,9 @@ export function useQuery<N extends Parameters<typeof call>[0]>(name: N | null, i
   useEffect(() => {
     setResult({ loading: JSON.parse(asked)[0] !== null });
     void load();
-    const stops = [on(topics, "reconnected", load), ...(topic ? [on(topics, topic, load)] : [])];
+    const focus = () => { if (name === "agents") void load(); };
+    window.addEventListener("focus", focus);
+    const stops = [() => window.removeEventListener("focus", focus), on(topics, "reconnected", load), ...(topic ? [on(topics, topic, load)] : [])];
     return () => {
       latest.current += 1;
       for (const stop of stops) stop();

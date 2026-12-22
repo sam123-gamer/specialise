@@ -1,10 +1,10 @@
 /** Small pieces used on every page. */
-import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type AnchorHTMLAttributes, type ButtonHTMLAttributes, type MouseEvent, type ReactNode } from "react";
 import type { Chat } from "../../shared/types.ts";
 import { keepPlace } from "./focus.ts";
 import { go } from "./state.ts";
 
-export function Link({ to, children, ...rest }: { to: string; children: ReactNode; className?: string; "aria-current"?: "page" | undefined }) {
+export function Link({ to, children, ...rest }: Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "href" | "onClick"> & { to: string; children: ReactNode }) {
   const open = (event: MouseEvent) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey) return; // The key is kept per tab, so a new one will ask for the link.
     event.preventDefault();
@@ -101,7 +101,7 @@ export function Switch({ on, label, onChange }: { on: boolean; label: string; on
 }
 
 /** The browser's own dialog, which keeps the keyboard inside and closes with Escape. */
-export function Dialog({ title, onClose, children, wide }: { title: string; onClose(): void; children: ReactNode; wide?: boolean }) {
+export function Dialog({ title, onClose, children, wide, className = "" }: { title: string; onClose(): void; children: ReactNode; wide?: boolean; className?: string }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
   const [opener] = useState(() => document.activeElement); // Read now, before anything inside takes the keyboard.
@@ -119,7 +119,7 @@ export function Dialog({ title, onClose, children, wide }: { title: string; onCl
     };
   }, [opener]);
   return (
-    <dialog ref={ref} aria-labelledby={id} className={wide ? "wide" : ""} onCancel={(event) => { event.preventDefault(); onClose(); }}
+    <dialog ref={ref} aria-labelledby={id} className={`${wide ? "wide" : ""} ${className}`.trim()} onCancel={(event) => { event.preventDefault(); onClose(); }}
       onMouseDown={(event) => { if (event.target === ref.current) onClose(); }}>
       <div className="dialog-body">
         <header><h2 id={id}>{title}</h2><Button kind="quiet" onClick={onClose}>Close</Button></header>

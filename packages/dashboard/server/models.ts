@@ -1,10 +1,10 @@
 import {
-  CATALOG, CLAUDE, connect, listModels, looksLikeKey, needsKey, Ollama, saveSettings, settingsFor,
+  CATALOG, CLAUDE, connect, listModels, looksLikeKey, needsKey, Ollama, saveSettings, settingsFor, tryConnection,
   type CatalogEntry, type Credentials, type KeyStore, type ModelInfo, type Settings,
 } from "@specialise/engine";
 import type { ProviderInfo } from "../shared/types.ts";
 import type { ModelChoice } from "./agents/engine.ts";
-import { checkAddress } from "./connectors.ts";
+import { vetAddress } from "./connectors.ts";
 import type { Store } from "./store.ts";
 
 interface Custom { id: string; name: string; baseURL: string }
@@ -16,6 +16,8 @@ export class Models {
   readonly settings: Settings;
   readonly #settingsPath: string;
   readonly #lists = new Map<string, { at: number; models: ModelInfo[] }>();
+  /** Providers connected with a key nothing could check yet. */
+  readonly #unchecked = new Set<string>();
 
   constructor(options: { store: Store; keys: KeyStore; settings: Settings; settingsPath: string }) {
     this.#store = options.store;
@@ -26,7 +28,8 @@ export class Models {
 
   #entries(): CatalogEntry[] {
     const custom = this.#store.setting<Custom[]>("custom-providers", []).map(({ id, name, baseURL }): CatalogEntry => ({
-      id, name, baseURL, access: "paid", keyEnv: "", docs: baseURL, kind: "openai", note: baseURL,
+      // Nothing is known about how it checks keys, so it's never said to have checked one.
+      id, name, baseURL, access: "paid", keyEnv: "", docs: baseURL, kind: "openai", note: baseURL, keyCheck: "first-task",
     }));
     return [CLAUDE, ...custom, ...CATALOG];
   }
@@ -46,10 +49,14 @@ export class Models {
       const { id, name, access, kind, docs, note } = entry;
       const custom = id.startsWith("custom-");
       const saved = this.settings.connected.includes(id);
+      const unchecked = custom ? undefined : entry.keyCheck === "first-task" && needsKey(entry)
+        ? `${name} doesn't check keys until they're used, so yours is checked on your first task.`
+        : this.#unchecked.has(id) ? `${name} couldn't check your key just now, so it's checked on your first task.` : undefined;
+      const said = [note, unchecked].filter(Boolean).join(" ");
       return {
         id, name, access, kind, docs, settings: settingsFor(entry), needsKey: needsKey(entry) && !custom, custom,
         connected: saved ? needsKey(entry) ? "key" : "ready" : entry.keyEnv !== "" && process.env[entry.keyEnv] ? "environment" : null,
-        ...(note === undefined ? {} : { note }),
+        ...(said === "" ? {} : { note: said }),
       };
     });
   }
@@ -74,13 +81,16 @@ export class Models {
     const settings = { ...current.settings, ...input.settings };
     for (const value of Object.values(settings)) if (!/^[\w.-]+$/.test(value)) throw new Error("An account ID has only letters, numbers, dots and dashes.");
     if (entry.kind === "ollama") await new Ollama().start();
-    const models = await listModels(entry, { settings, ...(key === undefined ? {} : { key }) });
+    const { models, keyChecked } = await tryConnection(entry, { settings, ...(key === undefined ? {} : { key }) });
     if (input.key !== undefined) await this.#keys.set(id, input.key);
+    const unchecked = key !== undefined && !keyChecked;
+    if (unchecked) this.#unchecked.add(id);
+    else this.#unchecked.delete(id);
     Object.assign(this.settings.values, input.settings);
     if (!this.settings.connected.includes(id)) this.settings.connected.push(id);
     await this.save();
     this.#lists.set(id, { at: Date.now(), models });
-    this.#store.log("provider", `Connected ${entry.name}`);
+    this.#store.log("provider", unchecked ? `Connected ${entry.name}. Its key is checked on the first task` : `Connected ${entry.name}`);
     return models;
   }
 
@@ -94,15 +104,16 @@ export class Models {
     }
     this.#store.saveSetting("custom-providers", this.#store.setting<Custom[]>("custom-providers", []).filter((custom) => custom.id !== id));
     this.#lists.delete(id);
+    this.#unchecked.delete(id);
     await this.save();
     this.#store.log("provider", `Disconnected ${name}`);
   }
 
-  async addCustom(name: string, baseURL: string, key?: string): Promise<{ id: string; models: ModelInfo[] }> {
+  async addCustom(name: string, baseURL: string, key?: string, allowLocal = false): Promise<{ id: string; models: ModelInfo[] }> {
     const all = this.#store.setting<Custom[]>("custom-providers", []);
     const id = `custom-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 30)}`;
     if (all.some((custom) => custom.id === id)) throw new Error("You already have a provider with that name.");
-    this.#store.saveSetting("custom-providers", [...all, { id, name, baseURL: checkAddress(baseURL).replace(/\/+$/, "") }]);
+    this.#store.saveSetting("custom-providers", [...all, { id, name, baseURL: (await vetAddress(baseURL, allowLocal)).replace(/\/+$/, "") }]);
     try {
       return { id, models: await this.connect(id, key === undefined ? {} : { key }) };
     } catch (error) {

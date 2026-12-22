@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { Message, ToolCall } from "../messages.ts";
 import {
-  kindFromStatus, ProviderError, retryAfter,
+  kindFromStatus, MAX_ANSWER_CHARS, ProviderError, retryAfter,
   type ModelEvent, type ModelRequest, type Provider, type ProviderErrorKind, type StopReason,
 } from "../provider.ts";
 
@@ -113,10 +113,16 @@ export class AnthropicProvider implements Provider {
         { signal },
       );
 
+      let written = 0;
       for await (const event of stream) {
         if (event.type === "content_block_start" && event.content_block.type === "tool_use") {
           partial.set(event.index, "");
         } else if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
+          written += event.delta.text.length;
+          if (written > MAX_ANSWER_CHARS) {
+            stream.abort();
+            throw new ProviderError("bad_output", `The answer was far longer than expected, so it was cut off.`);
+          }
           yield { type: "text", text: event.delta.text };
         } else if (event.type === "content_block_delta" && event.delta.type === "thinking_delta") {
           yield { type: "thinking", text: event.delta.thinking };

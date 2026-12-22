@@ -3,6 +3,7 @@ import { isIPv4, isIPv6 } from "node:net";
 import { z } from "zod";
 import type { DnsApplied, DnsChange, DnsFields, DnsRecord } from "../shared/types.ts";
 import type { Batch, Cloudflare } from "./cloudflare.ts";
+import type { DnsApi } from "./hosts/types.ts";
 import type { Store } from "./store.ts";
 
 /** The types that are one line of text. Others can be deleted and restored, but not written here. */
@@ -70,11 +71,35 @@ export const describe = (change: DnsChange): string => {
   return `Change ${line(change.before)} to ${line(change.after)}`;
 };
 
+/** Cloudflare saves a batch whole or not at all. */
+function atomic(api: Cloudflare): DnsApi & { batch: Cloudflare["batch"] } {
+  const gone = () => new Error("Cloudflare changes go through one batch.");
+  return {
+    changes: "atomic",
+    batch: (zoneId, batch) => api.batch(zoneId, batch),
+    zones: async () => (await api.zones()).map(({ id, name, status, account }) => ({ id, name, status, account })),
+    records: (zone) => api.records(zone.id),
+    add: () => Promise.reject(gone()), edit: () => Promise.reject(gone()), remove: () => Promise.reject(gone()),
+  };
+}
+
+const lineOf = (change: DnsChange) => describe(change);
+
 /** DNS changes are collected as a draft. Only a person can apply one. */
 export class Dns {
   readonly #store: Store;
   readonly #api: () => Cloudflare;
   readonly #changed: () => void;
+  #route: (zoneId: string) => DnsApi | null = () => null;
+
+  /** Other providers' zones are found here. Anything not claimed is a Cloudflare zone. */
+  route(find: (zoneId: string) => DnsApi | null): void {
+    this.#route = find;
+  }
+
+  #backend(zoneId: string): DnsApi & { batch?: Cloudflare["batch"] } {
+    return this.#route(zoneId) ?? atomic(this.#api());
+  }
 
   constructor(store: Store, api: () => Cloudflare, changed: () => void) {
     this.#store = store;
@@ -93,13 +118,13 @@ export class Dns {
 
   /** `by` names the agent that asked, or is null for the user. */
   async add(zone: { id: string; name: string }, inputs: ChangeInput[], by: string | null): Promise<DnsChange[]> {
-    const records = await this.#api().records(zone.id);
+    const records = await this.#backend(zone.id).records(zone);
     const draft = this.draft(zone.id);
     for (const input of inputs) {
       const before = input.kind === "add" ? undefined : records.find(({ id }) => id === input.recordId);
       if (input.kind !== "add" && !before) throw new Error("That record isn't there any more. Refresh and try again.");
       if (before && input.kind === "edit" && !(EDITABLE as readonly string[]).includes(before.type)) {
-        throw new Error(`${before.type} records can be deleted here, but need Cloudflare's own dashboard to edit.`);
+        throw new Error(`${before.type} records can be deleted here, but need the provider's own dashboard to edit.`);
       }
       const body = input.kind === "add" ? { kind: input.kind, after: tidy(input.fields, zone.name) }
         : input.kind === "edit" ? { kind: input.kind, before: before as DnsRecord, after: tidy(input.fields, zone.name) }
@@ -137,33 +162,71 @@ export class Dns {
    * since stays in the draft, and a record changed elsewhere stops it all.
    */
   async apply(zone: { id: string; name: string }, reviewed: string[]): Promise<DnsApplied> {
+    // One at a time per zone, so two applies can't both act on the same draft.
+    const run = (this.#locks.get(zone.id) ?? Promise.resolve()).catch(() => {}).then(() => this.#apply(zone, reviewed));
+    this.#locks.set(zone.id, run);
+    try {
+      return await run;
+    } finally {
+      if (this.#locks.get(zone.id) === run) this.#locks.delete(zone.id);
+    }
+  }
+
+  readonly #locks = new Map<string, Promise<unknown>>();
+
+  async #apply(zone: { id: string; name: string }, reviewed: string[]): Promise<DnsApplied> {
     const draft = this.draft(zone.id);
     const changes = draft.filter(({ id }) => reviewed.includes(id));
     if (changes.length === 0 || changes.length !== reviewed.length) throw new Error("The draft changed since you reviewed it. Look through it again.");
-    const current = new Map((await this.#api().records(zone.id)).map((record) => [record.id, record]));
-    const batch: Required<Batch> = { deletes: [], patches: [], posts: [] };
+    const backend = this.#backend(zone.id);
+    const current = new Map((await backend.records(zone)).map((record) => [record.id, record]));
     for (const change of changes) {
-      if (change.kind === "add") {
-        batch.posts.push(change.after);
-        continue;
-      }
+      if (change.kind === "add") continue;
       const { before } = change;
       const now = current.get(before.id);
       if (!now || COMPARED.some((field) => (now[field] ?? null) !== (before[field] ?? null))) {
         throw new Error(`${before.type} ${before.name} was changed somewhere else since this was drafted. Nothing was applied. Remove that change and draft it again.`);
       }
-      if (change.kind === "delete") batch.deletes.push({ id: before.id });
-      else batch.patches.push({ id: before.id, ...change.after, comment: change.after.comment ?? "" });
     }
-    const { added } = await this.#api().batch(zone.id, batch);
-
-    // Undo needs the ids Cloudflare gave the new records.
-    let next = 0;
-    const recorded = changes.map((change) => (change.kind === "add" ? { ...change, addedId: added[next++]?.id } : change));
+    const recorded: DnsChange[] = [];
+    let failure: { change: DnsChange; message: string } | null = null;
+    if (backend.changes === "atomic" && backend.batch) {
+      const batch: Required<Batch> = { deletes: [], patches: [], posts: [] };
+      for (const change of changes) {
+        if (change.kind === "add") batch.posts.push(change.after);
+        else if (change.kind === "delete") batch.deletes.push({ id: change.before.id });
+        else batch.patches.push({ id: change.before.id, ...change.after, comment: change.after.comment ?? "" });
+      }
+      const { added } = await backend.batch(zone.id, batch);
+      // Undo needs the ids Cloudflare gave the new records.
+      let next = 0;
+      recorded.push(...changes.map((change) => (change.kind === "add" ? { ...change, addedId: added[next++]?.id } : change)));
+    } else {
+      // One at a time: removals first so a name can change type, then edits, then additions. The first failure stops everything after it.
+      const order = { delete: 0, edit: 1, add: 2 } as const;
+      for (const change of [...changes].sort((a, b) => order[a.kind] - order[b.kind])) {
+        try {
+          if (change.kind === "delete") await backend.remove(zone, change.before);
+          else if (change.kind === "edit") recorded.push({ ...change, afterId: (await backend.edit(zone, change.before, change.after)).id } as DnsChange);
+          else recorded.push({ ...change, addedId: (await backend.add(zone, change.after)).id } as DnsChange);
+          if (change.kind === "delete") recorded.push(change);
+        } catch (error) {
+          failure = { change, message: error instanceof Error ? error.message : String(error) };
+          break;
+        }
+      }
+    }
     const applied: DnsApplied = { id: randomUUID(), zoneId: zone.id, zoneName: zone.name, at: new Date().toISOString(), changes: recorded };
-    this.#store.saveSetting("dns-applied", [applied, ...this.applied()].slice(0, 200));
-    this.#store.log("dns", `Changed DNS for ${zone.name}`, changes.map(describe).join("\n"));
-    this.#save(zone.id, this.draft(zone.id).filter(({ id }) => !reviewed.includes(id)));
+    if (recorded.length > 0) {
+      this.#store.saveSetting("dns-applied", [applied, ...this.applied()].slice(0, 200));
+      this.#store.log("dns", `Changed DNS for ${zone.name}`, recorded.map(lineOf).join("\n"));
+    }
+    const doneIds = new Set(recorded.map(({ id }) => id));
+    this.#save(zone.id, this.draft(zone.id).filter(({ id }) => !(reviewed.includes(id) && (failure === null || doneIds.has(id)))));
+    if (failure) {
+      const left = changes.filter(({ id }) => !doneIds.has(id));
+      throw new Error(`Stopped at "${describe(failure.change)}": ${failure.message} ${recorded.length === 0 ? "Nothing was applied." : `Applied before it: ${recorded.map(lineOf).join("; ")}.`} Not applied, still in the draft: ${left.map(lineOf).join("; ")}.`);
+    }
     return applied;
   }
 
@@ -176,11 +239,12 @@ export class Dns {
     const applied = this.applied().find(({ id }) => id === appliedId);
     if (!applied) throw new Error("That change isn't in the history any more.");
     const { zoneId, zoneName, changes } = applied;
-    const records = await this.#api().records(zoneId);
+    const records = await this.#backend(zoneId).records({ id: zoneId, name: zoneName });
     const draft = this.draft(zoneId);
     const missing: string[] = [];
     for (const change of changes) {
-      const id = change.kind === "add" ? (change as { addedId?: string }).addedId : change.before.id;
+      const made = change as { addedId?: string; afterId?: string };
+      const id = change.kind === "add" ? made.addedId : change.kind === "edit" ? made.afterId ?? change.before.id : change.before.id;
       const now = records.find((record) => record.id === id);
       let body: Omit<DnsChange, "id" | "by" | "risks">;
       if (change.kind === "delete") {

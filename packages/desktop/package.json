@@ -1,0 +1,21 @@
+{
+  "name": "@specialise/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "SPECIALISE as a Mac app",
+  "scripts": {
+    "build": "node scripts/build.ts",
+    "start": "node scripts/build.ts && electron build/app",
+    "dist": "node scripts/build.ts && node scripts/package.ts",
+    "icon": "node scripts/icon.ts",
+    "check": "tsc",
+    "test": "node --test \"test/*.test.ts\""
+  },
+  "devDependencies": {
+    "@electron/fuses": "^2.1.3",
+    "@electron/packager": "^20.3.1",
+    "electron": "^45.8.2",
+    "rolldown": "^1.5.1"
+  }
+}

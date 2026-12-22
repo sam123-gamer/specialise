@@ -5,6 +5,6 @@
     "jsx": "react-jsx",
     "types": ["node", "vite/client"]
   },
-  "include": ["server", "shared", "web", "test"],
+  "include": ["server", "shared", "web", "test", "scripts"],
   "exclude": ["web/dist"]
 }

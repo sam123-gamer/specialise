@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Checkpoints } from "./checkpoints.ts";
@@ -7,11 +7,17 @@ import type { EngineEvent, EngineState, EventBody, ProposedAction, RunStatus } f
 import type { Message, ToolCall, ToolResult } from "./messages.ts";
 import { projectNotes } from "./notes.ts";
 import { decide, DEFAULT_RULES, type Rule } from "./permissions.ts";
-import { systemPrompt } from "./prompt.ts";
+import { notesMessage, systemPrompt } from "./prompt.ts";
 import { ProviderError, type ModelEvent, type Provider } from "./provider.ts";
 import { CODING_TOOLS } from "./tools/index.ts";
 import { defineTool, type Tool } from "./tools/tool.ts";
 import { Workspace } from "./workspace.ts";
+
+/** What "allow for session" covers. Reads and commands by their exact target; changes only when identical. */
+function approvalKey({ action, target, preview }: ProposedAction): string {
+  if (action === "read" || action === "shell") return `${action}\0${target}`;
+  return `${action}\0${target}\0${createHash("sha256").update(preview).digest("hex")}`;
+}
 
 /** `session` approves this exact action and target until the session ends. */
 export type Approval = "once" | "session" | "deny";
@@ -46,6 +52,10 @@ type Answer = Extract<ModelEvent, { type: "done" }>;
 const MAX_CUT_OFF = 3;
 const MAX_RETRY_WAIT_MS = 60_000;
 const SUB_AGENT_TURNS = 50;
+/** Sub-agents running at once. More wait their turn. */
+const MAX_AGENTS_AT_ONCE = 4;
+/** Sub-agents one task may start in all. */
+const MAX_AGENTS_PER_TASK = 12;
 /** The same call this many times in a row means the model is stuck. */
 const MAX_REPEATS = 5;
 /** Condense once this much of the model's memory is in use. */
@@ -91,6 +101,10 @@ export class Session {
   readonly #rules: () => readonly Rule[];
   /** Exact actions approved for the session. Kept apart from rules so targets are never patterns. */
   readonly #approved: Set<string>;
+  readonly #notes: string | null;
+  #agentsStarted = 0;
+  #agentsRunning = 0;
+  readonly #agentQueue: (() => void)[] = [];
   readonly #history: Message[];
   readonly #children = new Map<string, Session>();
   /** Settles when the user has answered everything asked so far, so questions come one at a time. */
@@ -120,8 +134,9 @@ export class Session {
     this.#workspace = new Workspace(options.root);
     this.#tools = new Map((options.tools ?? CODING_TOOLS).map((tool) => [tool.spec.name, tool]));
     if (!parent) this.#tools.set("delegate", this.#delegateTool());
+    const notes = projectNotes(this.#workspace.root);
+    this.#notes = notes ? notesMessage(notes) : null;
     this.#system = systemPrompt(this.#workspace.root, {
-      notes: projectNotes(this.#workspace.root),
       subAgent: parent !== undefined,
     });
     const { rules = DEFAULT_RULES } = options;
@@ -291,7 +306,7 @@ export class Session {
             model: this.#model,
             system: condensing ? CONDENSE_PROMPT : this.#system,
             tools: condensing ? [] : [...this.#tools.values()].map((tool) => tool.spec),
-            messages,
+            messages: condensing || this.#notes === null ? messages : [{ role: "user", text: this.#notes }, ...messages],
           },
           signal,
         )) {
@@ -371,7 +386,8 @@ export class Session {
   async #authorise(callId: string, proposal: ProposedAction, signal: AbortSignal): Promise<void> {
     const effect = decide(this.#rules(), proposal.action, proposal.target);
     if (effect === "deny") throw new Error("The user's rules don't allow this.");
-    const approved = () => this.#approved.has(`${proposal.action}\0${proposal.target}`);
+    const key = approvalKey(proposal);
+    const approved = () => this.#approved.has(key);
     if (effect === "allow" || approved()) return;
 
     const agent = this.#parent?.id;
@@ -389,7 +405,7 @@ export class Session {
       );
       this.#emit({ type: "approval_resolved", callId, decision });
       if (decision === "session" && !proposal.onceOnly) {
-        this.#approved.add(`${proposal.action}\0${proposal.target}`);
+        this.#approved.add(key);
       } else if (decision !== "once" && decision !== "session") {
         throw new Error("The user denied this.");
       }
@@ -423,6 +439,39 @@ export class Session {
   }
 
   async #delegate(title: string, task: string, callId: string, runId: string, signal: AbortSignal): Promise<string> {
+    if (this.#agentsStarted >= MAX_AGENTS_PER_TASK) {
+      throw new Error(`You've already started ${MAX_AGENTS_PER_TASK} sub-agents for this task, which is the limit. Do the rest yourself.`);
+    }
+    this.#agentsStarted += 1;
+    if (this.#agentsRunning >= MAX_AGENTS_AT_ONCE) {
+      // Waits until another sub-agent finishes and hands over its place.
+      const turn = Promise.withResolvers<void>();
+      this.#agentQueue.push(turn.resolve);
+      try {
+        await untilAborted(turn.promise, signal);
+      } catch (error) {
+        const at = this.#agentQueue.indexOf(turn.resolve);
+        if (at !== -1) this.#agentQueue.splice(at, 1);
+        else this.#releaseAgent();
+        throw error;
+      }
+    } else {
+      this.#agentsRunning += 1;
+    }
+    try {
+      return await this.#runAgent(title, task, callId, runId, signal);
+    } finally {
+      this.#releaseAgent();
+    }
+  }
+
+  #releaseAgent(): void {
+    const next = this.#agentQueue.shift();
+    if (next) next();
+    else this.#agentsRunning -= 1;
+  }
+
+  async #runAgent(title: string, task: string, callId: string, runId: string, signal: AbortSignal): Promise<string> {
     const { history: _history, ...options } = this.#options;
     const id = randomUUID().slice(0, 8);
     const child = new Session({

@@ -155,6 +155,18 @@ export class Store {
       .all(like, like, limit) as unknown as Activity[];
   }
 
+  atomic<T>(operation: () => T): T {
+    this.#db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = operation();
+      this.#db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.#db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
   setting<T>(name: string, fallback: T): T {
     const row = this.#db.prepare("SELECT value FROM settings WHERE name = ?").get(name);
     return row ? JSON.parse(row.value as string) as T : fallback;

@@ -7,6 +7,7 @@ import { Screen } from "./screen.ts";
 
 const HELP = `Usage: npm run engine -- [options]
 
+  --theme dark|light  Choose a palette (default: dark eucalyptus)
   --cwd <folder>      Project to work in (default: where you ran this)
   --provider <name>   Go straight to a provider, such as ollama or groq
   --base-url <url>    Use any other OpenAI-compatible address, with --model
@@ -25,6 +26,7 @@ const { values } = (() => {
   try {
     return parseArgs({
       options: {
+        theme: { type: "string" },
         cwd: { type: "string", default: process.env.INIT_CWD ?? process.cwd() },
         provider: { type: "string" },
         model: { type: "string" },
@@ -62,7 +64,9 @@ try {
 }
 
 const path = settingsPath();
-const screen = new Screen(process.stdin, process.stdout);
+const theme = values.theme ?? process.env.SPECIALISE_THEME ?? "dark";
+if (theme !== "dark" && theme !== "light") fail("Use --theme dark or --theme light.");
+const screen = new Screen(process.stdin, process.stdout, { theme });
 const app = new App({
   folder, display: screen, keys: keyStore(), settings: await loadSettings(path), settingsPath: path,
   quit() {

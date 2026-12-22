@@ -1,6 +1,6 @@
 import { Session, type Message, type Provider } from "@specialise/engine";
 import type { Host, Runner } from "./runner.ts";
-import { CODING_TOOLS } from "@specialise/engine";
+import { makeShell, CODING_TOOLS } from "@specialise/engine";
 
 export interface ModelChoice { provider: Provider; model: string; context?: number }
 
@@ -11,7 +11,7 @@ export class EngineRunner implements Runner {
   constructor(host: Host, { provider, model, context }: ModelChoice, history: Message[], save: (history: readonly Message[]) => void) {
     this.#session = new Session({
       root: host.folder, provider, model, history, rules: () => host.rules(),
-      tools: [...CODING_TOOLS, ...host.tools()],
+      tools: [...CODING_TOOLS.map(t => t.spec.name === "run_command" ? makeShell(() => host.shellMode?.() ?? "standard") : t), ...host.tools()],
       ...(context === undefined ? {} : { context }),
       approve: (proposal, signal, from) => host.ask(proposal, signal, from),
       onEvent: (event) => {

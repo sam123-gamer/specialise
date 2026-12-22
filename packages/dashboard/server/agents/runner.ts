@@ -1,5 +1,5 @@
-import { randomUUID } from "node:crypto";
-import { decide, type Approval, type EventBody, type ProposedAction, type Rule, type RunResult, type Tool } from "@specialise/engine";
+import { createHash, randomUUID } from "node:crypto";
+import { type ShellMode, decide, type Approval, type Effect, type EventBody, type ProposedAction, type Rule, type RunResult, type Tool } from "@specialise/engine";
 
 /** Whatever does the work in a chat: our engine, or another company's agent. */
 export interface Runner {
@@ -12,8 +12,26 @@ export interface Runner {
   close(): void;
 }
 
+/** A proposal plus what only this side needs: every path to judge, a floor of "ask", and a fingerprint of the exact change. */
+export interface Guarded extends ProposedAction {
+  /** Every path the action touches. The strictest rule result among them applies. Defaults to the target. */
+  targets?: readonly string[];
+  /** Ask even when the rules would allow it: the path leaves the project or is sensitive. */
+  ask?: boolean;
+  /** Identifies the exact content or arguments, so a lasting approval covers only that. */
+  fingerprint?: string;
+}
+
+/** What's shown and recorded: the proposal without our own bookkeeping. */
+export const plain = ({ targets: _targets, ask: _ask, fingerprint: _fingerprint, ...proposal }: Guarded): ProposedAction => proposal;
+
+export const digest = (value: unknown): string => createHash("sha256").update(JSON.stringify(value) ?? "").digest("hex");
+
+const STRICTNESS = { allow: 0, ask: 1, deny: 2 } as const;
+
 export interface Host {
   folder: string;
+  shellMode?(): ShellMode;
   emit(body: EventBody, agent?: string): void;
   ask(proposal: ProposedAction, signal: AbortSignal, from: { callId: string; agent?: string }): Promise<Approval>;
   rules(): readonly Rule[];
@@ -72,15 +90,22 @@ export abstract class ExternalRunner implements Runner {
   }
 
   /** Applies the same rules as our engine. Returns null if allowed, or the reason it isn't. */
-  protected async check(proposal: ProposedAction, signal: AbortSignal, from: { callId?: string; agent?: string } = {}): Promise<string | null> {
-    const effect = decide(this.host.rules(), proposal.action, proposal.target);
+  protected async check(proposal: Guarded, signal: AbortSignal, from: { callId?: string; agent?: string } = {}): Promise<string | null> {
+    const rules = this.host.rules();
+    let effect = (proposal.targets ?? [proposal.target])
+      .map((target) => decide(rules, proposal.action, target))
+      .reduce((worst, next) => (STRICTNESS[next] > STRICTNESS[worst] ? next : worst), "allow" as Effect);
     if (effect === "deny") return "The user's rules don't allow this.";
-    const key = `${proposal.action}\0${proposal.target}`;
+    if (effect === "allow" && proposal.ask) effect = "ask";
+    // Reads and commands stay grantable by name. Anything that changes something is tied to the exact change.
+    const exact = proposal.action === "read" || proposal.action === "shell" ? "" : proposal.fingerprint ?? digest(proposal.preview);
+    const key = `${proposal.action}\0${(proposal.targets ?? [proposal.target]).join("\0")}\0${exact}`;
     if (effect === "allow" || this.#approved.has(key)) return null;
     const { callId = randomUUID(), agent } = from;
+    const shown = plain(proposal);
     this.host.emit({ type: "state", state: "awaiting_approval" }, agent);
-    this.host.emit({ type: "approval_requested", callId, proposal }, agent);
-    const decision = await this.host.ask(proposal, signal, { callId, ...(agent === undefined ? {} : { agent }) });
+    this.host.emit({ type: "approval_requested", callId, proposal: shown }, agent);
+    const decision = await this.host.ask(shown, signal, { callId, ...(agent === undefined ? {} : { agent }) });
     this.host.emit({ type: "approval_resolved", callId, decision }, agent);
     this.host.emit({ type: "state", state: "running_tool" }, agent);
     if (decision === "session" && !proposal.onceOnly) this.#approved.add(key);

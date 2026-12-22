@@ -5,7 +5,7 @@ import { totalmem } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
 import type { Message, ToolCall } from "../messages.ts";
-import { kindFromStatus, ProviderError, type ModelEvent, type ModelRequest, type Provider } from "../provider.ts";
+import { CUT_NOTE, kindFromStatus, MAX_ANSWER_CHARS, ProviderError, type ModelEvent, type ModelRequest, type Provider } from "../provider.ts";
 import type { ModelInfo } from "./models.ts";
 
 const DEFAULT_URL = "http://127.0.0.1:11434";
@@ -261,6 +261,7 @@ export class OllamaProvider implements Provider {
 
     let text = "";
     let thinking = "";
+    let cut = false;
     const calls: ToolCall[] = [];
     for await (const line of jsonLines(response.body)) {
       const chunk = Chunk.parse(line);
@@ -271,9 +272,11 @@ export class OllamaProvider implements Provider {
         yield { type: "thinking", text: thought };
       }
       const said = chunk.message?.content ?? "";
-      if (said !== "") {
-        text += said;
-        yield { type: "text", text: said };
+      if (said !== "" && !cut) {
+        const kept = said.slice(0, MAX_ANSWER_CHARS - text.length);
+        cut = kept.length < said.length;
+        text += kept;
+        yield { type: "text", text: kept + (cut ? CUT_NOTE : "") };
       }
       for (const { id, function: { name, arguments: input } } of chunk.message?.tool_calls ?? []) {
         calls.push({ id: id || `call_${randomUUID()}`, name, input: input ?? {} });
@@ -281,13 +284,13 @@ export class OllamaProvider implements Provider {
       if (!chunk.done) continue;
       yield {
         type: "done",
-        stop: chunk.done_reason === "length" ? "length" : calls.length > 0 ? "tools" : "end",
+        stop: chunk.done_reason === "length" || cut ? "length" : calls.length > 0 ? "tools" : "end",
         model: chunk.model ?? request.model,
         usage: chunk.eval_count === undefined ? null : {
           input: chunk.prompt_eval_count ?? 0, cacheRead: 0, cacheWrite: 0, output: chunk.eval_count,
         },
         message: {
-          role: "assistant", text, calls,
+          role: "assistant", text: cut ? text + CUT_NOTE : text, calls,
           ...(thinking === "" ? {} : { native: { provider: this.id, content: thinking } }),
         },
       };

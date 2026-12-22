@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Message, ToolCall, Usage } from "../messages.ts";
 import {
-  kindFromStatus, ProviderError, retryAfter,
+  CUT_NOTE, kindFromStatus, MAX_ANSWER_CHARS, ProviderError, retryAfter,
   type ModelEvent, type ModelRequest, type Provider, type StopReason,
 } from "../provider.ts";
 
@@ -167,6 +167,7 @@ export class OpenAICompatibleProvider implements Provider {
     let usage: Usage | null = null;
     const calls = new Map<number, { id: string; name: string; json: string }>();
     let current = -1;
+    let cut = false;
 
     for await (const data of serverSentEvents(response.body)) {
       if (data === "[DONE]") break;
@@ -195,9 +196,12 @@ export class OpenAICompatibleProvider implements Provider {
       const thought = choice.delta?.reasoning_content || choice.delta?.reasoning;
       if (thought) yield { type: "thinking", text: thought };
       const said = plainText(choice.delta?.content) + (choice.delta?.refusal ?? "");
-      if (said !== "") {
-        text += said;
-        yield { type: "text", text: said };
+      if (said !== "" && !cut) {
+        const room = MAX_ANSWER_CHARS - text.length;
+        const kept = said.slice(0, room);
+        cut = kept.length < said.length;
+        text += kept;
+        yield { type: "text", text: kept + (cut ? CUT_NOTE : "") };
       }
       for (const piece of choice.delta?.tool_calls ?? []) {
         // Some servers leave out the index. A new id then means a new call.
@@ -206,14 +210,14 @@ export class OpenAICompatibleProvider implements Provider {
         current = piece.index ?? (startsNew ? calls.size : current);
         const call = calls.get(current) ?? { id: piece.id || `call_${randomUUID()}`, name: "", json: "" };
         call.name += piece.function?.name ?? "";
-        call.json += piece.function?.arguments ?? "";
+        if (call.json.length < MAX_ANSWER_CHARS) call.json += piece.function?.arguments ?? "";
         calls.set(current, call);
       }
     }
 
     if (finish === undefined) throw new ProviderError("network", `The answer from ${this.id} ended early.`);
     let stop: StopReason = calls.size > 0 ? "tools" : "end"; // Some servers say "stop" even with tool calls.
-    if (finish === "length") stop = "length";
+    if (finish === "length" || cut) stop = "length";
     if (finish === "content_filter" || refused) stop = "refusal";
     yield {
       type: "done",
@@ -222,7 +226,7 @@ export class OpenAICompatibleProvider implements Provider {
       usage,
       message: {
         role: "assistant",
-        text,
+        text: cut ? text + CUT_NOTE : text,
         calls: [...calls.values()].map(({ id, name, json }) => parseCall(id, name, json)),
         ...(reasoning === "" ? {} : { native: { provider: this.id, content: reasoning } }),
       },

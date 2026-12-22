@@ -5,6 +5,8 @@ export interface Prefs {
   theme: "light" | "dark" | "system";
   /** Whether the pointer shapes itself to what's under it. */
   pointer: boolean;
+  /** Whether the sidebar is folded down to its icons. */
+  narrow: boolean;
 }
 
 const SLOT = "specialise-look";
@@ -12,11 +14,12 @@ const dark = matchMedia("(prefers-color-scheme: dark)");
 const listeners = new Set<() => void>();
 
 function read(): Prefs {
-  const prefs: Prefs = { theme: "light", pointer: true };
+  const prefs: Prefs = { theme: "system", pointer: true, narrow: false };
   try {
     const saved = JSON.parse(localStorage.getItem(SLOT) ?? "{}") as Record<string, unknown>;
-    if (saved.theme === "dark" || saved.theme === "system") prefs.theme = saved.theme;
+    if (saved.theme === "dark" || saved.theme === "light") prefs.theme = saved.theme;
     if (saved.pointer === false) prefs.pointer = false;
+    if (saved.narrow === true) prefs.narrow = true;
   } catch {
     // Nothing saved, or storage is off. The defaults are fine.
   }

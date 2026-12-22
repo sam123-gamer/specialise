@@ -1,9 +1,9 @@
 /** Small day-by-day charts. One series, drawn to the width they're given. */
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 
 export interface DayPoint { day: string; value: number }
 
-const HEIGHT = 188, TOP = 10, BOTTOM = 26, RIGHT = 20;
+const HEIGHT = 168, TOP = 10, BOTTOM = 26, RIGHT = 20;
 /** Room a label needs: a weekday, and a date. */
 const LABEL = { bars: 36, line: 46 };
 
@@ -50,6 +50,7 @@ export function DayChart({ empty, ...series }: Series & { empty: string }) {
 function Plot({ kind, name, unit, points }: Series) {
   const [ref, width] = useWidth();
   const [picked, setPicked] = useState<number | null>(null);
+  const fade = `fade${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const last = points.length - 1;
   const say = (value: number) => `${full.format(value)} ${value === 1 ? unit[0] : unit[1]}`;
   const dayName = (i: number) => (i === last ? "Today" : long.format(dateOf(points[i]?.day ?? "")));
@@ -92,16 +93,18 @@ function Plot({ kind, name, unit, points }: Series) {
           <svg width={width} height={HEIGHT} aria-hidden="true">
             {ticks.map((tick) => (
               <g key={tick}>
-                <line className="grid" x1={left} x2={width} y1={Math.round(y(tick)) + 0.5} y2={Math.round(y(tick)) + 0.5} />
+                <line className={tick === 0 ? "grid base" : "grid"} x1={left} x2={width} y1={Math.round(y(tick)) + 0.5} y2={Math.round(y(tick)) + 0.5} />
                 <text x={left - 10} y={y(tick)} dy=".35em" textAnchor="end">{scale.format(tick)}</text>
               </g>
             ))}
             {points.map(({ day }, i) => (last - i) % every === 0 && (
               <text key={day} x={x(i)} y={HEIGHT - 5} textAnchor="middle">{i === last ? "Today" : (kind === "bars" ? weekday : short).format(dateOf(day))}</text>
             ))}
-            {kind === "bars" ? points.map(({ day, value }, i) => value > 0 && <path key={day} className={i === picked ? "bar on" : "bar"} d={column(x(i), y(value), floor, Math.min(24, gap * 0.56))} />) : (
+            {kind === "bars" ? points.map(({ day, value }, i) => value > 0 && <path key={day} className={i === picked ? "column on" : "column"} d={column(x(i), y(value), floor, Math.min(24, gap * 0.56))} />) : (
               <>
-                <path className="wash" d={`${line}L${x(last)} ${floor}L${x(0)} ${floor}Z`} />
+                {/* A faint blue fade under the line: it shows the shape without competing with it. */}
+                <defs><linearGradient id={fade} x1="0" x2="0" y1="0" y2="1"><stop offset="0" className="fade-top" /><stop offset="1" className="fade-bottom" /></linearGradient></defs>
+                <path className="wash" fill={`url(#${fade})`} d={`${line}L${x(last)} ${floor}L${x(0)} ${floor}Z`} />
                 {picked !== null && <line className="cross" x1={x(picked)} x2={x(picked)} y1={TOP} y2={floor} />}
                 <path className="line" d={line} />
                 <circle className="dot" cx={x(spoken)} cy={y(points[spoken]?.value ?? 0)} r="5" />

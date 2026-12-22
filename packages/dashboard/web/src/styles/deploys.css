@@ -1,40 +1,54 @@
 /* Deploys */
-.project-top{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:24px}
+.project-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:16px}
 .project-top>span:first-child{min-width:0}
-.project-top b{display:block;font-size:21px;line-height:1.19;letter-spacing:-.016em;overflow-wrap:anywhere}
-.project-live{display:flex;align-items:baseline;gap:8px;margin-top:6px;color:var(--soft)}
+.project-top b{display:block;font-size:var(--text-m);line-height:1.3;overflow-wrap:anywhere}
+.project-live{display:flex;align-items:baseline;gap:8px;margin-top:3px;color:var(--soft);font-size:var(--text-s)}
 .project-live>span{min-width:0;overflow-wrap:anywhere}
-.project-foot{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:auto;padding-top:12px;border-top:1px solid var(--line);color:var(--soft);font-size:13px}
-.project-foot .icon{width:15px;height:15px}
+.project-foot{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:auto;padding-top:10px;border-top:1px solid var(--line);color:var(--soft);font-size:var(--text-s)}
+.project-foot .icon{width:14px;height:14px}
 .project-foot .capsule{margin-left:auto}
+.page>.project-cards+section{margin-top:28px}
 
 /* Deployments share one set of columns, so every row lines up however long its words are. */
 .deployments{container-type:inline-size}
 .deployments>.rows{display:grid;grid-template-columns:auto minmax(150px,1.5fr) minmax(120px,1fr) auto auto auto;column-gap:16px}
-.deployment{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:center;padding:9px 10px 9px 20px;min-height:56px}
-.deployment b{overflow-wrap:anywhere}
-.deploy-state{overflow-wrap:anywhere}
-.deploy-state small{display:block;color:var(--bad)}
-.deployment time{color:var(--soft);white-space:nowrap}
+.deployment{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:center;padding:6px 8px 6px 16px;min-height:46px;font-size:var(--text)}
+.deployment b{font-weight:500;overflow-wrap:anywhere}
+.deploy-state{overflow-wrap:anywhere;color:var(--soft)}
+.deploy-state small{display:block;color:var(--bad);font-size:var(--text-xs)}
+.deployment time{color:var(--soft);white-space:nowrap;font-size:var(--text-s)}
 .deployment .actions{justify-content:flex-end;flex-wrap:nowrap;gap:0}
 @container (max-width:860px){
   .deployments>.rows{display:block}
-  .deployment{grid-template-columns:10px auto minmax(0,1fr) auto;column-gap:10px;row-gap:5px;padding:14px 16px 8px}
+  .deployment{grid-template-columns:10px auto minmax(0,1fr) auto;column-gap:10px;row-gap:4px;padding:12px 14px 6px}
   .deployment b{grid-column:2/4}
   .deploy-kind{grid-area:1/4;justify-self:end}
-  .deploy-state{grid-column:2/4;color:var(--soft)}
+  .deploy-state{grid-column:2/4}
   .deployment time{grid-area:2/4;text-align:right}
   .deployment .actions{grid-column:2/-1;justify-content:flex-start;flex-wrap:wrap;margin-left:-10px}
 }
 
 /* One project */
-.set-up{margin:14px 0 0}
+.set-up{margin:12px 0 0}
 .set-up .inline-form{margin:0}
-.set-up .check{min-height:38px}
-.set-up .checks legend{margin-bottom:6px}
+.set-up .check{min-height:34px}
+.set-up .checks legend{margin-bottom:4px}
 .rows .button.remove{color:var(--soft)}
 .rows .button.remove:hover:not(:disabled,[aria-disabled=true]),.rows .button.remove:focus-visible{color:var(--bad)}
-.variable code{flex:0 1 250px;min-width:120px;font-size:13.5px;overflow-wrap:anywhere}
-.result{display:grid;gap:12px;justify-items:start;margin-top:18px;padding:16px 18px;background:var(--tint);border-radius:var(--radius-m)}
+.variable code{flex:0 1 250px;min-width:120px;font-size:12.5px;overflow-wrap:anywhere}
+.result{display:grid;gap:10px;justify-items:start;margin-top:14px;padding:12px 14px;background:var(--tint);border-radius:var(--radius-m)}
 .result p{overflow-wrap:anywhere;min-width:0}
 .result .code{background:var(--card)}
+
+.deploy-plan{display:grid;gap:8px;min-width:0;border-block:1px solid var(--line);padding-block:12px}
+.deploy-plan>.actions{justify-content:space-between;align-items:center;margin:0}
+.deploy-plan summary{cursor:pointer;color:var(--link)}
+.deploy-plan .code{max-height:220px;overflow:auto;margin-top:6px}
+
+/* Recent deploys, from every provider. */
+.recent-deploys{margin:28px 0}
+.recent-deploy{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:8px 8px 8px 16px;min-height:52px}
+.recent-name{flex:1 1 200px;min-width:0;overflow-wrap:anywhere}
+.recent-name b{display:block;font-weight:500}
+.recent-name small{display:block;color:var(--soft);font-size:var(--text-s)}
+.recent-deploy time{color:var(--soft);font-size:var(--text-s);white-space:nowrap}

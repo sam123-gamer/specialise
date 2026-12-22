@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
-import { access, constants } from "node:fs/promises";
-import { delimiter, join } from "node:path";
+import { homedir } from "node:os";
+import { access, constants, stat } from "node:fs/promises";
+import { delimiter, join, isAbsolute } from "node:path";
 import { promisify } from "node:util";
 import { commandEnvironment } from "@specialise/engine";
 import type { Abilities, AgentInfo } from "../../shared/types.ts";
@@ -24,16 +25,34 @@ const ACP: { id: string; name: string; command: string; args: string[]; docs: st
 ];
 
 export async function findCommand(name: string): Promise<string | null> {
-  for (const folder of (process.env.PATH ?? "").split(delimiter).filter(Boolean)) {
-    const path = join(folder, name);
-    if (await access(path, constants.X_OK).then(() => true, () => false)) return path;
+  const folders = new Set([...(process.env.PATH ?? "").split(delimiter), join(homedir(), ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin"]);
+  for (const folder of folders) {
+    if (!isAbsolute(folder)) continue;
+    const path = join(folder, name + (process.platform === "win32" ? ".exe" : ""));
+    if (await access(path, constants.X_OK).then(() => stat(path)).then(s => s.isFile()).catch(() => false)) return path;
   }
   return null;
 }
 
+export function claudeEnvironment() {
+  const env = commandEnvironment();
+  for (const name of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"]) {
+    const value = process.env[name];
+    if (value) env[name] = value;
+  }
+  return env;
+}
+
+export function parseLogin(status: string): boolean | undefined {
+  try {
+    const value = JSON.parse(status).loggedIn;
+    return typeof value === "boolean" ? value : undefined;
+  } catch { return undefined; }
+}
+
 async function output(command: string, args: string[]): Promise<string> {
   // Some commands report a failed check through their exit code but still print the answer.
-  return promisify(execFile)(command, args, { env: commandEnvironment(), timeout: 10_000 })
+  return promisify(execFile)(command, args, { env: claudeEnvironment(), cwd: homedir(), timeout: 10_000 })
     .then(({ stdout }) => stdout, (error: { stdout?: string }) => error.stdout ?? "");
 }
 
@@ -43,15 +62,10 @@ async function claudeCode(): Promise<AgentInfo> {
     id: "claude-code", name: "Claude Code", level: "full" as const, docs: "https://code.claude.com/docs", abilities: CLAUDE_ABILITIES,
   };
   if (!path) return { ...base, installed: false, help: "npm install -g @anthropic-ai/claude-code" };
-  const [version, status] = await Promise.all([output(path, ["--version"]), output(path, ["auth", "status"])]);
-  let signedIn: boolean | undefined;
-  try {
-    signedIn = (JSON.parse(status) as { loggedIn?: unknown }).loggedIn === true || !!process.env.ANTHROPIC_API_KEY;
-  } catch {
-    // An older version without this command. We find out when it first runs.
-  }
+  const [version, status] = await Promise.all([output(path, ["--version"]), output(path, ["auth", "status", "--json"])]);
+  const signedIn = parseLogin(status);
   return {
-    ...base, installed: true, version: version.trim().split(" ")[0] ?? "", help: "claude auth login",
+    ...base, executable: path, installed: true, version: version.trim().split(" ")[0] ?? "", help: "claude auth login",
     ...(signedIn === undefined ? {} : { signedIn }),
   };
 }

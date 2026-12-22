@@ -38,6 +38,10 @@ export interface Provider {
   stream(request: ModelRequest, signal: AbortSignal): AsyncIterable<ModelEvent>;
 }
 
+/** The most text one streamed answer may hold. A server that never stops can't fill memory. */
+export const MAX_ANSWER_CHARS = 400_000;
+export const CUT_NOTE = "\n\n[The answer was cut here because it was far longer than expected.]";
+
 export type ProviderErrorKind =
   | "auth"
   | "rate_limit"

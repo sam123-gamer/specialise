@@ -18,7 +18,7 @@ export function Card({ title, sub, action, foot, className = "", children }: {
 export function Stat({ label, value, icon, note }: { label: string; value: string; icon: IconName; note: ReactNode }) {
   return (
     <div className="card stat">
-      <div><p>{label}</p><strong>{value}</strong></div>
+      <div><p>{label}</p><strong className="big-number">{value}</strong></div>
       <span className="tile"><Icon name={icon} /></span>
       <footer>{note}</footer>
     </div>

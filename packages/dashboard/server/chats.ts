@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Approval as Decision, EventBody, ProposedAction, Rule, Tool } from "@specialise/engine";
 import type { Approval, Chat, ChatEvent, Live } from "../shared/types.ts";
+import { withMemory } from "@specialise/engine";
 import { AcpRunner } from "./agents/acp.ts";
 import { ClaudeCodeRunner } from "./agents/claude-code.ts";
 import { EngineRunner, type ModelChoice } from "./agents/engine.ts";
@@ -42,6 +43,7 @@ export function titleFrom(text: string): string {
 
 /** Every conversation, and the agents working in them. */
 export class Chats {
+  onCompleted?: (id: string) => void;
   readonly #options: ChatsOptions;
   readonly #open = new Map<string, Open>();
   readonly #approvals = new Map<string, { approval: Approval; decide(decision: Decision): void }>();
@@ -106,6 +108,7 @@ export class Chats {
       folder: chat.folder,
       emit: (body, agent) => this.#emit(open, body, agent),
       ask: (proposal, signal, from) => this.#ask(chat, proposal, signal, from),
+      shellMode: () => store.setting("shellMode", "standard"),
       rules: () => this.#options.rules(),
       tools: () => this.#options.tools(chat),
       external: () => store.external(chat.id),
@@ -131,6 +134,7 @@ export class Chats {
     const { chat } = open;
     if (chat.status === "running") return open.runner?.steer(text, agent);
     if (agent !== undefined) throw new Error("That sub-agent has finished.");
+    const message = withMemory(chat.agent, chat.folder, text);
     chat.status = "running"; // Set before anything slow, so a second message can't start a second task.
     let runner: Runner;
     try {
@@ -143,7 +147,7 @@ export class Chats {
     if (chat.title === "New chat") chat.title = titleFrom(text);
     this.#save(chat);
     this.#options.store.log("task", chat.title, text, id);
-    void runner.send(text).catch((error: unknown) => {
+    void runner.send(message).catch((error: unknown) => {
       this.#emit(open, { type: "run_finished", status: "failed", detail: error instanceof Error ? error.message : String(error) });
     });
   }
@@ -240,6 +244,7 @@ export class Chats {
     }
     if (event.type !== "state" && event.type !== "turn_discarded") store.addEvent(chat.id, event);
     if (this.#summarise(chat, event)) this.#save(chat);
+    if (event.type === "run_finished" && !event.agent && event.status === "completed") this.onCompleted?.(chat.id);
   }
 
   /** Keeps the one-line summary of a chat current. Returns whether anything changed. */

@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { keyStore, loadSettings, settingsPath } from "@specialise/engine";
 import { startApp } from "./app.ts";
+import { secureFolder } from "./cli-bridge.ts";
 
 const { values } = parseArgs({
   options: {
@@ -19,7 +20,7 @@ const { values } = parseArgs({
 
 const web = join(import.meta.dirname, "..", "web", "dist");
 if (!existsSync(join(web, "index.html"))) {
-  console.error("The dashboard hasn't been built yet. Start it with: npm run dashboard");
+  console.error("The browser dashboard has not been built yet. Open the SPECIALISE Mac app, or run npm run build -w @specialise/dashboard");
   process.exit(1);
 }
 const port = Number(values.port);
@@ -28,6 +29,7 @@ if (!Number.isInteger(port) || port < 0 || port > 65_535) {
   process.exit(1);
 }
 
+await secureFolder(values.data);
 const secret = randomBytes(32).toString("base64url");
 const path = settingsPath();
 const app = await startApp({
@@ -40,7 +42,9 @@ const app = await startApp({
 
 // The part after # is never sent over the network or written to logs.
 const link = `http://127.0.0.1:${app.port}/#key=${secret}`;
-console.log(`SPECIALISE is running. Open this link, and don't share it:\n\n  ${link}\n\nPress Ctrl+C to stop.`);
+// In the background, output goes to a log file, so the link stays out of it.
+console.log(process.env.SPECIALISE_SERVICE ? `SPECIALISE is running on port ${app.port}.`
+  : `SPECIALISE is running. Open this link, and don't share it:\n\n  ${link}\n\nPress Ctrl+C to stop.`);
 
 if (!values["no-open"] && process.platform === "darwin") {
   // Other users of this computer can see a command's arguments, so the link goes through a private file.

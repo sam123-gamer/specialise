@@ -44,7 +44,7 @@
     } else if (o.wet || o.x < edge) { o.el.classList.remove('halfway'); o.el.dataset.tone = tone; }
   }
   async function approve(name, hex, tone) {
-    asked = true; ask.hidden = true; note('You', `Approved ${name.toLowerCase()} for the whole page`);
+    asked = true; ask.hidden = true; $('#asked').textContent = ''; note('You', `Approved ${name.toLowerCase()} for the whole page`);
     $$('[data-paint]').forEach(b => b.setAttribute('aria-pressed', b.dataset.paint === name));
     $('#signText').textContent = `You approved ${name.toLowerCase()}. Choose another colour and the Painter will redo the page.`;
     if (painting) painting.finish();
@@ -67,8 +67,8 @@
     }
     rest('roller'); const y = w.y; setGround(hex, tone); await j.tw(400, e => w.at(innerWidth - sw / 2 + (sw + 400) * e, y - 60 * e), ease.in); j.finish();
   }
-  function askNow() { if (!asked) { asked = true; ask.hidden = false; report('roller', 'Waiting for your approval'); } }
-  $('#later').onclick = () => { ask.hidden = true; note('You', 'Put off choosing a colour'); document.activeElement?.blur(); };
+  function askNow() { if (!asked) { asked = true; ask.hidden = false; $('#asked').textContent = 'The Painter needs your approval. Press Tab from the top of the page to choose a colour.'; report('roller', 'Waiting for your approval'); } }
+  $('#later').onclick = () => { ask.hidden = true; $('#asked').textContent = ''; note('You', 'Put off choosing a colour'); document.activeElement?.blur(); };
 
   /* ---------- scenes ---------- */
   const scenes = {
@@ -228,12 +228,14 @@
   function setTour(on) { tour = on; act('tour').setAttribute('aria-pressed', on); if (!on) { rideJob?.finish(); return; } setPaused(false); const here = secs.filter(s => s.offsetTop <= scrollY + 80).pop() || secs[0]; if (state.get(here) === 'done') done(here); }
   ['wheel', 'touchmove'].forEach(ev => addEventListener(ev, () => tour && setTour(false), { passive: true }));
   function rebuild() {
-    skipping = false; setTour(false); io.disconnect(); state.forEach((j) => j instanceof Job && (j.after = null, j.finish())); painting?.finish(); state.clear();
+    skipping = false; setTour(false); io?.disconnect(); state.forEach((j) => j instanceof Job && (j.after = null, j.finish())); painting?.finish(); state.clear();
     $$('.built').forEach(e => e.classList.remove('built')); $$('.screw.in').forEach(e => e.classList.remove('in')); flow.classList.remove('live'); pipes.innerHTML = '';
     $('#log').innerHTML = ''; asked = false; ask.hidden = true; setGround(PRIMER, 'light');
     $$('[data-paint]').forEach(b => b.setAttribute('aria-pressed', 'false')); $('#signText').textContent = 'The Painter can’t start until you choose a colour.';
-    act('finish').textContent = 'Finish now'; setPaused(false); scrollTo({ top: 0, behavior: 'instant' }); requestAnimationFrame(watch);
+    act('finish').textContent = 'Finish now'; setPaused(false); scrollTo({ top: 0, behavior: 'instant' }); calm ? secs.forEach(start) : requestAnimationFrame(watch);
   }
+  // With reduced motion the build is shown finished, so these controls have nothing to do.
+  if (calm) ['pause', 'speed', 'tour'].forEach(n => act(n).hidden = true);
   const acts = {
     pause: () => setPaused(!clock.paused),
     speed: b => { clock.speed = clock.speed === 1 ? 2 : clock.speed === 2 ? .5 : 1; b.textContent = clock.speed + 'x'; b.setAttribute('aria-label', `Build speed, ${clock.speed}x`); },
@@ -262,15 +264,27 @@
   }
   form.addEventListener('input', badge); form.addEventListener('submit', e => e.preventDefault()); badge();
   $('#hire').onclick = async () => {
+    const nm = nameOf().slice(0, 18), low = nm.toLowerCase(), same = $$('#crewList b').filter(x => { const t = x.textContent.toLowerCase().replace(/ \d+$/, ''); return t === low || t === low.slice(0, 15); }).length, shown = same ? `${nm.slice(0, 15)} ${same + 1}` : nm;
+    $('#crewNote').textContent = same ? `${nm} is already in your crew, so this one is numbered ${shown}.` : $('#aName').value.trim().length > 18 ? `Names are 18 characters at most. Added as ${nm}.` : `Added ${nm} to the crew.`;
     const ul = $('#crewList'), li = document.createElement('li'), b = document.createElement('b'), s = document.createElement('span'); s.className = 'screw';
-    b.textContent = nameOf(); li.append(b, val('spec'), s); $('#railEmpty').hidden = true; ul.append(li); note('You', `Added ${nameOf()} to the crew`);
+    b.textContent = shown; li.append(b, val('spec'), s); $('#railEmpty').hidden = true; ul.append(li); note('You', `Added ${shown} to the crew`);
     if (calm) return; setPaused(false);
     const j = new Job(null), w = j.worker('drill', { from: 1 }), r = box(li), x = r.x + 16, y = r.cy; j.undo.push(() => { li.style.transform = ''; });
-    li.style.transform = 'rotate(38deg)'; report('drill', `Screwing ${nameOf()} to the rail`);
+    li.style.transform = 'rotate(38deg)'; report('drill', `Screwing ${shown} to the rail`);
     await w.go(x, y, 520, -16); sound.drill(.6);
     await j.tw(620, (e, p) => { li.style.transform = `rotate(${38 * (1 - e)}deg)`; s.style.transform = `rotate(${p * 1080}deg)`; w.at(x + Math.random() * 2, y + Math.random() * 2); if (Math.random() < .4) burst(x, y, 2, { colors: DUST, v: 150 }); }, ease.io);
     await w.leave(); j.finish();
   };
+
+  /* focused controls never sit under the approval panel or the dock */
+  const dockEl = $('.dock'), clear = () => root.style.setProperty('--pad', Math.max(dockEl.offsetHeight + 32, ask.hidden ? 0 : ask.offsetHeight + 32) + 'px');
+  document.addEventListener('focusin', e => {
+    clear(); const t = e.target; if (!t.getBoundingClientRect || t.closest('.ask,.dock')) return;
+    const r = t.getBoundingClientRect(); let over = 0;
+    for (const p of [dockEl, ask]) { if (p.hidden) continue; const q = p.getBoundingClientRect(); if (r.bottom > q.top && r.top < q.bottom && r.right > q.left && r.left < q.right) over = Math.max(over, r.bottom - q.top + 16); }
+    if (over) scrollBy({ top: over, behavior: 'instant' });
+  });
+  addEventListener('resize', clear); clear();
 
   /* ---------- go ---------- */
   (document.fonts?.ready ?? Promise.resolve()).then(() => Promise.all([document.fonts.load('900 100px Anybody'), document.fonts.load('400 17px Schibsted')])).catch(() => { }).then(() => {

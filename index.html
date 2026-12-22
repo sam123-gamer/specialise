@@ -13,7 +13,23 @@
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
+<p class="sr" id="asked" role="status" aria-live="polite"></p>
 <div id="coat" aria-hidden="true"></div>
+
+<aside class="ask" id="ask" hidden aria-labelledby="askT">
+  <p class="ask-t" id="askT">The Painter needs your approval</p>
+  <p>Which colour should the page be? It stays in plain primer until you choose.</p>
+  <div class="swatches" role="group" aria-label="Page colour"></div>
+  <button type="button" class="later" id="later">Decide later</button>
+</aside>
+
+<div class="dock" role="group" aria-label="Build controls">
+  <button type="button" data-act="pause">Pause</button>
+  <button type="button" data-act="speed" aria-label="Build speed, 1x">1x</button>
+  <button type="button" data-act="tour" aria-pressed="false">Tour</button>
+  <button type="button" data-act="sound" aria-pressed="false">Sound</button>
+  <button type="button" data-act="finish">Finish now</button>
+</div>
 
 <main id="main">
 
@@ -26,7 +42,7 @@
       <a href="#builder" data-b>Build an agent</a>
       <a href="#orchestration" data-b>Orchestration</a>
       <a href="#control" data-b>Control</a>
-      <a href="#next" data-b>What’s next</a>
+      <a href="#install" data-b>Install</a>
     </nav>
   </header>
 
@@ -38,7 +54,7 @@
       <p class="lede" data-b>Specialise is where you create AI agents, give each one a job, and supervise the work they do together. A crew of them is building this page now.</p>
       <div class="cta">
         <a class="btn solid" href="#builder" data-b>Build an agent</a>
-        <a class="btn" href="#orchestration" data-b>See a crew work</a>
+        <a class="btn" href="#install" data-b>Install Specialise</a>
       </div>
     </div>
 
@@ -100,7 +116,7 @@
   </div>
   <div class="bench">
     <form class="plate form" id="agentForm" data-b>
-      <label class="field"><span class="lab">Name</span><input id="aName" type="text" value="Juniper" maxlength="18" autocomplete="off"></label>
+      <label class="field"><span class="lab">Name</span><input id="aName" type="text" value="Juniper" maxlength="18" autocomplete="off" aria-describedby="nameHint"><span class="hint" id="nameHint">Up to 18 characters</span></label>
       <fieldset class="field"><legend class="lab">Speciality</legend><div class="opts">
         <label><input type="radio" name="spec" value="Research" checked><span>Research</span></label>
         <label><input type="radio" name="spec" value="Development"><span>Development</span></label>
@@ -133,6 +149,7 @@
         <p class="b-text" id="bText"></p>
       </div>
       <button class="btn solid" id="hire" type="button" data-b>Add to crew</button>
+      <p class="hint crew-note" id="crewNote" role="status" aria-live="polite"></p>
       <div class="rail" data-b><p id="railEmpty">Agents you add are screwed to this rail.</p><ul id="crewList" aria-label="Your crew"></ul></div>
     </div>
   </div>
@@ -204,6 +221,25 @@
   </div>
 </section>
 
+<section id="install" aria-labelledby="install-title">
+  <div>
+    <h2 class="h" id="install-title">Run it on your Mac.</h2>
+    <p>Work across projects with a terminal, a code browser and 68 local tools. Choose which agents receive your shared notes on first launch.</p>
+    <a class="btn solid" download href="SPECIALISE-mac-arm64.zip">Download Mac preview</a>
+    <a class="btn" download href="specialise-source.zip">Download source</a>
+  </div>
+  <div>
+    <h3>Open the app</h3>
+    <p>Unzip the Mac preview, move SPECIALISE.app to Applications and double-click it. The dashboard and its local service start together. This preview is signed for local testing on this Mac. Public distribution requires Developer ID signing and notarisation.</p>
+    <h3>Build from source</h3>
+    <p>Use Node.js 24.12+ and npm. Unzip, open Terminal in the extracted folder and run</p>
+    <pre><code>npm ci
+npm run install:cli
+npm run app:install</code></pre>
+    <p>Keep the extracted folder in place. If prompted, add <code>~/.local/bin</code> to your PATH. After installation, open SPECIALISE from Applications. The source folder must remain in place for <code>spc</code>. Try <code>spc help</code> in a new terminal.</p>
+  </div>
+</section>
+
 <!-- Close -->
 <section class="sec close" id="close" data-scene="close">
   <h2 class="h" data-b>You decide what needs doing. Your crew gets it done.</h2>
@@ -217,21 +253,6 @@
 
 <div id="stage" aria-hidden="true"></div>
 <canvas id="dust" aria-hidden="true"></canvas>
-
-<aside class="ask" id="ask" hidden aria-labelledby="askT">
-  <p class="ask-t" id="askT">The Painter needs your approval</p>
-  <p>Which colour should the page be? It stays in plain primer until you choose.</p>
-  <div class="swatches" role="group" aria-label="Page colour"></div>
-  <button type="button" class="later" id="later">Decide later</button>
-</aside>
-
-<div class="dock" role="group" aria-label="Build controls">
-  <button type="button" data-act="pause">Pause</button>
-  <button type="button" data-act="speed" aria-label="Build speed, 1x">1x</button>
-  <button type="button" data-act="tour" aria-pressed="false">Tour</button>
-  <button type="button" data-act="sound" aria-pressed="false">Sound</button>
-  <button type="button" data-act="finish">Finish now</button>
-</div>
 
 <script src="tools.js"></script>
 <script src="engine.js"></script>

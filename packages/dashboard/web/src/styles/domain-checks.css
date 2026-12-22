@@ -1,0 +1,14 @@
+.domain-tabs{display:flex;flex-wrap:wrap;gap:4px 16px;border-bottom:1px solid var(--edge);margin-bottom:22px}
+.domain-tabs button{padding:8px 2px;background:none;border:none;color:var(--soft);border-bottom:2px solid transparent;cursor:pointer;font-weight:500}
+.domain-tabs button:hover{color:var(--ink)}
+.domain-tabs button[aria-pressed=true]{border-color:var(--accent);color:var(--link)}
+.domain-tool{display:grid;gap:14px;padding:clamp(14px,3vw,24px);margin-bottom:18px;overflow-wrap:anywhere}
+.domain-tool p:not(.error),.domain-tool li span{color:var(--soft)}
+.domain-tool form{display:flex;gap:12px;flex-wrap:wrap;align-items:end}
+.domain-tool form .field:first-child{flex:1 1 210px;min-width:0}
+.domain-tool textarea{font:13px/1.5 var(--code);resize:vertical}
+.domain-tool ul{margin-top:8px}
+.domain-tool li{display:grid;grid-template-columns: minmax(115px,25%) 1fr;gap:8px 16px;border-top:1px solid var(--line);padding:12px 0}
+.domain-tool li strong{display:flex;align-items:baseline;gap:8px}
+.domain-tool .section-head{align-items:center}
+@media (max-width:520px){.domain-tool li{grid-template-columns:1fr}}

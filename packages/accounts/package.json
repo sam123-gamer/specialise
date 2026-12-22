@@ -1,0 +1,24 @@
+{
+  "name": "@specialise/accounts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Sign-up, sign-in and two-step verification for SPECIALISE",
+  "exports": {
+    ".": "./src/index.ts",
+    "./rules": "./src/rules.ts"
+  },
+  "scripts": {
+    "check": "tsc",
+    "test": "node --test \"test/*.test.ts\""
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/qrcode": "^1.5.6",
+    "typescript": "^7.1.2"
+  }
+}

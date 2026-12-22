@@ -45,7 +45,7 @@ export function ApprovalCard({ approval, from }: { approval: Approval; from?: st
   }, []);
   const answer = (decision: "once" | "session" | "deny") => attempt(() => call("answer", { id, decision }));
   return (
-    <section className={`approval ${isNew ? "new" : ""}`} aria-labelledby={`ask-${id}`} tabIndex={-1}>
+    <section className={`approval gradient-edge ${isNew ? "new" : ""}`} aria-labelledby={`ask-${id}`} tabIndex={-1}>
       <header><h3 id={`ask-${id}`}>{asks(proposal)}</h3><p>{from && <span>{from}</span>}<span>Asked <Ago time={askedAt} /></span></p></header>
       {proposal.action !== "read" && (
         <div className={`detail ${whole ? "whole" : ""}`} ref={detail}>

@@ -90,6 +90,20 @@ export class Services {
     return token;
   }
 
+  /** For the other providers' adapters, which are built here but kept in `hosts`. */
+  get keys(): KeyStore {
+    return this.#keys;
+  }
+
+  get addresses(): ServiceAddresses {
+    return this.#addresses;
+  }
+
+  /** A saved token, or null. It goes only to the adapter for that provider. */
+  tokenOf(id: Id): string | null {
+    return this.#tokens.get(id) ?? null;
+  }
+
   cloudflare(): Cloudflare {
     return new Cloudflare(this.#token("cloudflare"), this.#addresses.cloudflare);
   }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CATALOG, needsKey, settingsFor } from "../src/catalog.ts";
-import { connect, listModels } from "../src/connect.ts";
+import { CATALOG, needsKey, settingsFor, type CatalogEntry } from "../src/catalog.ts";
+import { connect, listModels, tryConnection } from "../src/connect.ts";
 import { keyStore, looksLikeKey } from "../src/credentials.ts";
 import { parseModels } from "../src/providers/models.ts";
 import { OpenAICompatibleProvider } from "../src/providers/openai-compatible.ts";
@@ -61,6 +61,36 @@ test("a refused key and a closed local server get clear messages", async (t) => 
   await assert.rejects(listModels(groq, { key: "wrong" }), /Groq didn't accept that key/);
   globalThis.fetch = async () => { throw new TypeError("fetch failed"); };
   await assert.rejects(listModels(CATALOG.find(({ id }) => id === "lm-studio")!), /LM Studio. Start its local server first/);
+});
+
+test("where the model list is public, a key is checked without running anything, and never claimed when it wasn't", async (t) => {
+  const asked: { url: string; body: any }[] = [];
+  const url = await server(t, (request, response, body) => {
+    asked.push({ url: request.url ?? "", body });
+    if (request.url === "/models") return void response.end(JSON.stringify({ data: [{ id: "m" }] }));
+    if (request.url === "/busy/key") return void (response.writeHead(429).end("{}"));
+    const good = request.headers.authorization === "Bearer right-key-123";
+    response.writeHead(good ? (request.url === "/chat/completions" ? 404 : 200) : 401).end("{}");
+  });
+  const entry = (keyCheck: CatalogEntry["keyCheck"]): CatalogEntry => ({ id: "x", name: "Stand-in", baseURL: url, access: "paid", keyEnv: "", docs: "", kind: "openai", ...(keyCheck ? { keyCheck } : {}) });
+
+  for (const check of ["/key", "chat"] as const) {
+    await assert.rejects(listModels(entry(check), { key: "wrong-key-123" }), /Stand-in didn't accept that key/, check);
+    assert.deepEqual(await tryConnection(entry(check), { key: "right-key-123" }), { models: [{ id: "m", free: false }], keyChecked: true });
+  }
+  const chat = asked.find(({ url }) => url === "/chat/completions");
+  assert.deepEqual(chat?.body, { model: "none", messages: [], max_tokens: 1 }, "no prompt is sent");
+  assert.equal((await tryConnection(entry("first-task"), { key: "wrong-key-123" })).keyChecked, false);
+  assert.equal((await tryConnection({ ...entry("/key"), baseURL: `${url}/busy` }, { key: "right-key-123" })).keyChecked, false, "a busy answer settles nothing");
+  assert.equal((await tryConnection(entry("/key"))).keyChecked, false, "no key, nothing checked");
+  assert.equal((await tryConnection(entry(undefined), { key: "anything-123" })).keyChecked, true, "the model list itself needs the key");
+});
+
+test("every key check is a path, a chat request or the first task", () => {
+  for (const { id, keyCheck } of [...CATALOG]) {
+    if (keyCheck !== undefined) assert.ok(keyCheck === "chat" || keyCheck === "first-task" || /^\/[a-z/]+$/.test(keyCheck), id);
+  }
+  assert.equal(CATALOG.find(({ id }) => id === "openrouter")?.keyCheck, "/key");
 });
 
 const stream = (...chunks: object[]) => `${chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("")}data: [DONE]\n\n`;

@@ -1,10 +1,11 @@
+import { plainShapeErrors, sendLimited } from "./rate-limit.ts";
 import { z } from "zod";
 import type { DnsFields, DnsRecord } from "../shared/types.ts";
 
 const Envelope = z.object({
   success: z.boolean(),
   errors: z.array(z.object({ code: z.number().optional(), message: z.string() })).nullish(),
-  result: z.unknown(),
+  result: z.unknown().optional(),
   result_info: z.object({ page: z.number(), total_pages: z.number().optional() }).nullish(),
 });
 const ZoneShape = z.object({
@@ -46,7 +47,7 @@ export class Cloudflare {
   }
 
   async #call(path: string, body?: unknown): Promise<z.infer<typeof Envelope>> {
-    const response = await fetch(`${this.#base}${path}`, {
+    const response = await sendLimited("Cloudflare", () => fetch(`${this.#base}${path}`, {
       method: body === undefined ? "GET" : "POST",
       redirect: "error",
       signal: AbortSignal.timeout(30_000),
@@ -54,12 +55,15 @@ export class Cloudflare {
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     }).catch((cause: unknown) => {
       throw new Error("Couldn't reach Cloudflare. Check your connection.", { cause });
-    });
-    const parsed = Envelope.safeParse(await response.json().catch(() => null));
-    if (!parsed.success) throw new Error(`Cloudflare answered ${response.status} in an unknown format.`);
-    if (!parsed.data.success) {
+    }));
+    const parsed = Envelope.safeParse(await response.json().catch((cause: unknown) => {
+      if (cause instanceof SyntaxError) return null;
+      throw new Error("Couldn't reach Cloudflare. Check your connection.", { cause });
+    }));
+    if (!parsed.success || (parsed.data.success && !("result" in parsed.data))) throw new Error(`Cloudflare answered ${response.status} in an unknown format.`);
+    if (!response.ok || !parsed.data.success) {
       const why = parsed.data.errors?.map(({ message }) => message).join(" ") || `It answered ${response.status}.`;
-      if (response.status === 401) throw new Error("Cloudflare didn't accept that token.");
+      if (response.status === 401 || parsed.data.errors?.some(error => [9109, 1000, 6003].includes(error.code ?? 0))) throw new Error("Cloudflare didn't accept that token.");
       if (response.status === 403) throw new Error(`That token isn't allowed to do this. ${why}`);
       throw new Error(`Cloudflare: ${why}`);
     }
@@ -80,6 +84,10 @@ export class Cloudflare {
       const { id, name, status, account } = ZoneShape.parse(zone);
       return { id, name, status: status ?? "unknown", account: account.name ?? "", accountId: account.id };
     });
+  }
+
+  async accounts(): Promise<{ id: string; name: string }[]> {
+    return (await this.#all("/accounts", 50)).map((account) => z.object({ id: z.string(), name: z.string().nullish() }).parse(account)).map(({ id, name }) => ({ id, name: name ?? "" }));
   }
 
   async records(zoneId: string): Promise<DnsRecord[]> {
@@ -108,3 +116,5 @@ export class Cloudflare {
     ];
   }
 }
+
+plainShapeErrors("Cloudflare", Cloudflare);

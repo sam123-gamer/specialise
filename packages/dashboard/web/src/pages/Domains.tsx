@@ -1,3 +1,5 @@
+import { ServiceCatalog } from "./ServiceCatalog.tsx";
+import { DomainChecks } from "./DomainChecks.tsx";
 import { useEffect, useRef, useState } from "react";
 import type { DnsApplied, DnsChange, DnsFields, DnsRecord } from "../../../shared/types.ts";
 import { call, type Output } from "../api.ts";
@@ -23,28 +25,40 @@ export function ConnectIntro({ icon, title, service, children }: { icon: IconNam
   );
 }
 
+export function Badge({ name }: { name: string }) {
+  return <span className="provider-badge">{name}</span>;
+}
+
 export function Domains({ zoneId }: { zoneId: string | undefined }) {
-  const services = useQuery("services", {}, "connections");
-  const connected = services.data?.find(({ id }) => id === "cloudflare")?.connected;
-  const zones = useQuery(connected ? "zones" : null, {}, "dns");
-  if (!services.data) return <Page title="Domains"><Waiting {...services} what="domains" /></Page>;
-  if (!connected) {
-    return <ConnectIntro icon="globe" title="Your domains, all in one place" service="Cloudflare">Search, add and edit DNS records as a draft, and nothing goes live until you've reviewed it.</ConnectIntro>;
+  const zones = useQuery("hostZones", {}, "hosts");
+  const drafts = useQuery("hostZones", {}, "dns");
+  const all = drafts.data?.zones ?? zones.data?.zones ?? [];
+  const errors = drafts.data?.errors ?? zones.data?.errors ?? [];
+  if (!zones.data && !drafts.data) return <Page title="Domains"><Waiting {...zones} what="domains" /></Page>;
+  if (all.length === 0) {
+    return <Page title="Domains" lead="Check public records or inspect a page’s HTML.">
+      <DomainChecks />
+      {errors.map(({ provider, message }) => <p key={provider} className="error" role="alert">{provider}: {message}</p>)}
+      <ServiceCatalog kind="registrar" />
+      <p className="quiet-text">Connect a DNS provider above to edit records, review drafts and undo changes.</p>
+    </Page>;
   }
-  const zone = zones.data?.find(({ id }) => id === zoneId) ?? (zones.data?.length === 1 ? zones.data[0] : undefined);
-  if (zone) return <Zone key={zone.id} zone={zone} more={(zones.data?.length ?? 0) > 1} />;
+  const zone = all.find(({ id }) => id === zoneId) ?? (all.length === 1 ? all[0] : undefined);
+  if (zone) return <Zone key={zone.id} zone={zone} more={all.length > 1} />;
   return (
-    <Page title="Domains" lead="Your domains on Cloudflare.">
-      <Waiting {...zones} loading={zones.loading && !zones.data} what="domains" />
-      {zones.data?.length === 0 && <p className="quiet-text">There are no domains on this account yet.</p>}
-      {zones.data && zones.data.length > 0 && <ul className="zone-cards">{zones.data.map(({ id, name, status, account, draft }) => (
+    <Page title="Domains" lead="Your domains on every connected DNS provider.">
+      <DomainChecks>
+      {errors.map(({ provider, message }) => <p key={provider} className="error" role="alert">{provider}: {message}</p>)}
+      <ul className="zone-cards">{all.map(({ id, name, status, account, draft, provider, providerName }) => (
         <li key={id}><Link to={`/domains/${id}`} className="card zone-card">
-          <span className="zone-top"><b>{name}</b><span className="tile"><Icon name="globe" /></span></span>
+          <span className="zone-top"><b>{name}</b><Badge name={providerName} /></span>
           <span className="zone-state"><Lamp tone={status === "active" ? "good" : "ask"} />{status === "active" ? "Active" : `Status: ${status}`}</span>
-          <span className="zone-foot"><span>{account}</span>{draft > 0 && <span className="zone-draft">{draft} {draft === 1 ? "change" : "changes"} drafted</span>}</span>
+          <span className="zone-foot"><span>{account || provider}</span>{draft > 0 && <span className="zone-draft">{draft} {draft === 1 ? "change" : "changes"} drafted</span>}</span>
         </Link></li>
-      ))}</ul>}
-      <Apps />
+      ))}</ul>
+      {all.some(({ provider }) => provider === "cloudflare") && <Apps />}
+      </DomainChecks>
+      <ServiceCatalog kind="registrar" />
     </Page>
   );
 }
@@ -59,25 +73,27 @@ function Apps() {
   );
 }
 
-type ZoneInfo = Output<"zones">[number];
+type ZoneInfo = Output<"hostZones">["zones"][number];
 
 function Zone({ zone, more }: { zone: ZoneInfo; more: boolean }) {
-  const query = useQuery("records", { zoneId: zone.id }, "dns");
+  const query = useQuery("hostRecords", { zoneId: zone.id }, "dns");
   const [search, setSearch] = useState("");
   const [type, setType] = useState("");
   const [form, setForm] = useState<DnsRecord | "new" | null>(null);
   const [reviewing, setReviewing] = useState(false);
   const { records = [], draft = [], applied = [] } = query.data ?? {};
+  const proxy = zone.proxy;
   const word = search.trim().toLowerCase();
   const shown = records.filter((record) => (type === "" || record.type === type) && `${record.name} ${record.content} ${record.comment ?? ""}`.toLowerCase().includes(word));
   const drafted = new Map(draft.flatMap((change) => (change.kind === "add" ? [] : [[change.before.id, change.kind] as const])));
-  const remove = (record: DnsRecord) => attempt(() => call("draftDns", { zoneId: zone.id, changes: [{ kind: "delete", recordId: record.id }] }));
+  const remove = (record: DnsRecord) => attempt(() => call("draftHostDns", { zoneId: zone.id, changes: [{ kind: "delete", recordId: record.id }] }));
   return (
     <div className="page zone">
       <header className="page-head">
-        <div>{more && <Link to="/domains" className="back">All domains</Link>}<h1>{zone.name}</h1>{zone.account && <p>{zone.account}</p>}</div>
+        <div>{more && <Link to="/domains" className="back">All domains</Link>}<h1>{zone.name}</h1><p><Badge name={zone.providerName} />{zone.account && ` ${zone.account}`}</p></div>
         <div className="actions"><Button onClick={query.reload} busy={query.loading && !!query.data}>Refresh</Button><Button kind="solid" onClick={() => setForm("new")}>Add record</Button></div>
       </header>
+      <DomainChecks host={zone.name}>
       <div className="filter">
         <input type="search" aria-label="Search records" placeholder="Search records" value={search} onChange={(event) => setSearch(event.target.value)} />
         <label className="select"><span className="unseen">Type</span><select value={type} onChange={(event) => setType(event.target.value)}><option value="">All types</option>{[...new Set(records.map((record) => record.type))].sort().map((one) => <option key={one}>{one}</option>)}</select></label>
@@ -88,7 +104,7 @@ function Zone({ zone, more }: { zone: ZoneInfo; more: boolean }) {
         <div className="records">
           {/* Narrow screens lay the rows out as blocks, which can make a browser forget this is a table. The roles keep it one. */}
           <table role="table" aria-label="DNS records">
-            <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Type</th><th role="columnheader" scope="col">Name</th><th role="columnheader" scope="col">Content</th><th role="columnheader" scope="col">Proxy</th><th role="columnheader" scope="col">TTL</th><th role="columnheader" scope="col"><span className="unseen">Actions</span></th></tr></thead>
+            <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Type</th><th role="columnheader" scope="col">Name</th><th role="columnheader" scope="col">Content</th>{proxy ? <th role="columnheader" scope="col">Proxy</th> : <th role="columnheader" scope="col" className="unseen">Proxy</th>}<th role="columnheader" scope="col">TTL</th><th role="columnheader" scope="col"><span className="unseen">Actions</span></th></tr></thead>
             <tbody role="rowgroup">{shown.map((record) => {
               const change = drafted.get(record.id);
               return (
@@ -96,7 +112,7 @@ function Zone({ zone, more }: { zone: ZoneInfo; more: boolean }) {
                   <td role="cell" className="type"><span className="capsule">{record.type}</span></td>
                   <td role="cell" className="name"><Name name={record.name} zone={zone.name} /></td>
                   <td role="cell" className="content"><Clamped text={`${record.priority === undefined ? "" : `${record.priority} `}${record.content}`} of={`${record.type} ${record.name}`} />{record.comment && <small>{record.comment}</small>}</td>
-                  <td role="cell" className="fact">{record.proxied ? "Proxied" : record.proxiable ? "DNS only" : ""}</td><td role="cell" className="fact">{ttlName(record.ttl)}</td>
+                  <td role="cell" className="fact">{proxy ? (record.proxied ? "Proxied" : record.proxiable ? "DNS only" : "") : ""}</td><td role="cell" className="fact">{ttlName(record.ttl)}</td>
                   <td role="cell" className="does"><div className="actions">{change ? <span className="drafted">{change === "delete" ? "Delete drafted" : "Edit drafted"}</span> : <>
                     {(TYPES as readonly string[]).includes(record.type) && <Button kind="quiet" aria-label={`Edit ${record.type} ${record.name}`} onClick={() => setForm(record)}>Edit</Button>}
                     <Button className="button quiet remove" aria-label={`Delete ${record.type} ${record.name}`} onClick={() => remove(record)}>Delete</Button></>}</div></td>
@@ -108,6 +124,7 @@ function Zone({ zone, more }: { zone: ZoneInfo; more: boolean }) {
         </div>
       )}
       <Past applied={applied} onUndo={() => setReviewing(true)} />
+      </DomainChecks>
       {draft.length > 0 && (
         <div className="draft-dock"><div className="draft-bar" role="status">
           <p><b>{draft.length} {draft.length === 1 ? "change" : "changes"} drafted.</b> Nothing is live yet.</p>
@@ -153,7 +170,7 @@ function RecordForm({ zone, record, onClose }: { zone: ZoneInfo; record: DnsReco
   const [priority, setPriority] = useState(String(record?.priority ?? 10));
   const [error, setError] = useState<string | null>(null);
   const change = (next: Partial<DnsFields>) => setFields({ ...fields, ...next });
-  const proxy = CAN_PROXY.includes(fields.type);
+  const proxy = zone.proxy && CAN_PROXY.includes(fields.type);
   const save = async () => {
     setError(null);
     const { type, name, content, ttl, comment } = fields;
@@ -162,7 +179,7 @@ function RecordForm({ zone, record, onClose }: { zone: ZoneInfo; record: DnsReco
       ...(type === "MX" ? { priority: Number(priority) } : {}), ...(comment ? { comment } : {}),
     };
     try {
-      await call("draftDns", { zoneId: zone.id, changes: [record ? { kind: "edit", recordId: record.id, fields: input } : { kind: "add", fields: input }] });
+      await call("draftHostDns", { zoneId: zone.id, changes: [record ? { kind: "edit", recordId: record.id, fields: input } : { kind: "add", fields: input }] });
       onClose();
     } catch (problem) {
       setError(messageOf(problem));
@@ -245,7 +262,7 @@ function Review({ zone, draft, onClose }: { zone: ZoneInfo; draft: DnsChange[]; 
   const apply = async () => {
     setError(null);
     try {
-      await call("applyDns", { zoneId: zone.id, reviewed: still.map(({ id }) => id) });
+      await call("applyHostDns", { zoneId: zone.id, reviewed: still.map(({ id }) => id) });
       toast(`Applied ${still.length} ${still.length === 1 ? "change" : "changes"}`);
       onClose();
     } catch (problem) {
@@ -272,7 +289,7 @@ function Review({ zone, draft, onClose }: { zone: ZoneInfo; draft: DnsChange[]; 
         </li>
       ))}</ul>
       <div role="status" className="arrived">{extra > 0 && <p>{extra} more {extra === 1 ? "change was" : "changes were"} drafted while you were reading. <button type="button" className="text-button" onClick={() => setSeen(draft)}>Show {extra === 1 ? "it" : "them"}</button></p>}</div>
-      <p className="quiet-text">Cloudflare saves all of these or none. Old answers can linger around the internet for a while, and undo drafts the reverse change.</p>
+      <p className="quiet-text">{zone.changes === "atomic" ? `${zone.providerName} saves all of these or none.` : `${zone.providerName} applies these one at a time, in order, and stops at the first one it refuses. What was applied before that stays applied, and can be undone.`} Old answers can linger around the internet for a while, and undo drafts the reverse change.</p>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="actions"><Button kind="solid" onClick={apply} disabled={still.length === 0}>Apply {still.length} {still.length === 1 ? "change" : "changes"}</Button><Button onClick={onClose}>Keep as draft</Button></div>
     </Dialog>

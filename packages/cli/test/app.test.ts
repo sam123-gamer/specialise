@@ -1,60 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { test, type TestContext } from "node:test";
+import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { KeyStore } from "@specialise/engine";
-import { project, ScriptedProvider, type Turn } from "../../engine/test/helpers.ts";
-import { App } from "../src/app.ts";
-import type { Frame } from "../src/screen.ts";
+import type { Turn } from "../../engine/test/helpers.ts";
 import { loadSettings } from "@specialise/engine";
 import { lineWidth } from "../src/text.ts";
 import { render } from "../src/view.ts";
-
-async function open(t: TestContext, files: Record<string, string> = {}, env: NodeJS.ProcessEnv = {}) {
-  const folder = await project(t, files);
-  const config = await mkdtemp(join(tmpdir(), "specialise-config-"));
-  t.after(() => rm(config, { recursive: true, force: true }));
-  const path = join(config, "settings.json");
-  const saved = new Map<string, string>();
-  const keys: KeyStore = {
-    permanent: true,
-    get: async (id) => saved.get(id),
-    set: async (id, key) => void saved.set(id, key),
-    remove: async (id) => void saved.delete(id),
-  };
-  let frame: Frame = { lines: [], cursor: null };
-  let left = false;
-  const app = new App({
-    folder, keys, settings: await loadSettings(path), settingsPath: path, env,
-    display: { columns: 90, rows: 30, draw: (next) => { frame = next; } },
-    quit: () => { left = true; },
-  });
-  const screen = () => {
-    app.drawNow();
-    return frame.lines.map((line) => line.map(({ text }) => text).join("")).join("\n");
-  };
-  const press = (name: string, extra = {}) => app.press({ name, text: name.length === 1 ? name : "", ...extra });
-  const until = async (pattern: RegExp) => {
-    for (let tries = 0; tries < 200; tries += 1) {
-      if (pattern.test(screen())) return;
-      await sleep(20);
-    }
-    assert.fail(`Never saw ${pattern} in:\n${screen()}`);
-  };
-  const say = (text: string) => {
-    app.paste(text);
-    press("return");
-  };
-  return { app, folder, path, saved, screen, press, until, say, left: () => left };
-}
-
-const start = async (t: TestContext, turns: Turn[], files: Record<string, string>) => {
-  const ui = await open(t, files);
-  ui.app.useDirect(new ScriptedProvider(turns), "Test", "test-model");
-  return ui;
-};
+import { open, start } from "./helpers.ts";
 
 const EDIT: Turn = { calls: [["edit_file", { path: "a.txt", old_text: "old", new_text: "new" }]] };
 
@@ -65,6 +18,8 @@ test("a change is shown, approved, made and undone", async (t) => {
   assert.match(ui.screen(), /-old/);
   assert.match(ui.screen(), /\+new/);
   await sleep(700);
+  ui.press("left");
+  ui.press("left");
   ui.press("return");
   await ui.until(/All done\./);
   assert.equal(await readFile(join(ui.folder, "a.txt"), "utf8"), "new\n");
@@ -86,6 +41,17 @@ test("typing, pasting and early keys never approve anything", async (t) => {
   await sleep(100);
   assert.match(ui.screen(), /Let it change/);
   ui.press("escape");
+  await ui.until(/Understood\./);
+  assert.match(ui.screen(), /You didn't allow this/);
+  assert.equal(await readFile(join(ui.folder, "a.txt"), "utf8"), "old\n");
+});
+
+test("Enter alone after the settle window denies", async (t) => {
+  const ui = await start(t, [EDIT, { text: "Understood." }], { "a.txt": "old\n" });
+  ui.say("Change it");
+  await ui.until(/Let it change/);
+  await sleep(700);
+  ui.press("return");
   await ui.until(/Understood\./);
   assert.match(ui.screen(), /You didn't allow this/);
   assert.equal(await readFile(join(ui.folder, "a.txt"), "utf8"), "old\n");

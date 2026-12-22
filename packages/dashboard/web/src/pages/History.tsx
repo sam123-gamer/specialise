@@ -3,7 +3,7 @@ import type { Activity } from "../../../shared/types.ts";
 import { Icon } from "../icons.tsx";
 import { kindOf } from "../kinds.ts";
 import { Empty, Link, Output, Page, Waiting } from "../parts.tsx";
-import { useApp, useQuery } from "../state.ts";
+import { attempt, useApp, useQuery } from "../state.ts";
 
 const LIMIT = 200;
 
@@ -20,16 +20,28 @@ export function History() {
   const [search, setSearch] = useState(() => new URLSearchParams(location.search).get("q") ?? "");
   const query = useDeferredValue(search);
   const history = useQuery("history", { query, limit: LIMIT });
+  const [kind, setKind] = useState("");
+  const matches = (history.data ?? []).filter(entry => !kind || entry.kind === kind);
   const days = new Map<string, Activity[]>();
-  for (const entry of history.data ?? []) {
+  for (const entry of matches) {
     const name = dayName(entry.at);
     days.set(name, [...(days.get(name) ?? []), entry]);
   }
   return (
     <Page title="History" lead="What was asked, what you allowed, and what changed. Kept on this computer only.">
-      <div className="search"><Icon name="search" /><input type="search" aria-label="Search history" placeholder="Search tasks, commands, files and domains" value={search} onChange={(event) => setSearch(event.target.value)} /></div>
+      <div className="search"><Icon name="search" /><input type="search" maxLength={200} aria-label="Search history" placeholder="Search tasks, commands, files and domains" value={search} onChange={(event) => setSearch(event.target.value)} /></div>
+      <div className="memo-line">
+        <label>Activity <select value={kind} onChange={event => setKind(event.target.value)}>
+          <option value="">All types</option>
+          {[...new Set([...(history.data ?? []).map(e => e.kind),kind])].filter(Boolean).sort().map(k => <option key={k}>{k}</option>)}
+        </select></label>
+        <small>{matches.length} shown</small>
+        <button className="button" onClick={history.reload}>Refresh</button>
+        <button className="button" onClick={() => attempt(() => navigator.clipboard.writeText(JSON.stringify(matches,null,2)), "Copied history")}>Copy JSON</button>
+        {!document.documentElement.dataset.desktop && <a className="button" download="specialise-history.json" href={"data:application/json;charset=utf-8," + encodeURIComponent(JSON.stringify(matches,null,2))}>Export JSON</a>}
+      </div>
       <Waiting {...history} loading={history.loading && !history.data} what="history" />
-      {history.data?.length === 0 && <Empty title={query ? "No matches" : "Nothing has happened yet"}>{!query && <p><Link to="/">Start a task</Link> and it will show up here.</p>}</Empty>}
+      {history.data && !matches.length && <Empty title={query || kind ? "No matches" : "Nothing has happened yet"}>{!query && <p><Link to="/">Start a task</Link> and it will show up here.</p>}</Empty>}
       {[...days].map(([name, entries]) => (
         <section key={name} className="day">
           <h2>{name}</h2>

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import type { SignIn } from "../../../shared/signins.ts";
 import type { AgentInfo, ConnectorInfo, ProviderInfo, ServiceInfo } from "../../../shared/types.ts";
-import { call } from "../api.ts";
+import { call, Refused } from "../api.ts";
 import { Icon } from "../icons.tsx";
 import { Button, Choice, Dialog, External, gigabytes, Lamp, Page, Switch, TextField, Waiting, type Tone } from "../parts.tsx";
 import { attempt, messageOf, toast, useApp, useQuery } from "../state.ts";
@@ -14,10 +15,12 @@ export function Connections() {
   const agents = useQuery("agents", {});
   const services = useQuery("services", {}, "connections");
   const connectors = useQuery("connectors", {}, "connectors");
+  const signins = useQuery("signIns", {}, "signins");
   return (
     <Page title="Connections" lead={<Summary providers={providers} agents={agents} services={services} connectors={connectors} />}>
       <p className="keys-note"><Icon name="shield" />Keys {keysSaved ? "are saved in this Mac's keychain" : "last until you close SPECIALISE"}, and agents never see them.</p>
       <Jump />
+      <SignIns query={signins} />
       <Providers query={providers} />
       <Agents query={agents} />
       <Shipping query={services} />
@@ -26,7 +29,7 @@ export function Connections() {
   );
 }
 
-const agentReady = ({ installed, signedIn }: AgentInfo) => installed && signedIn !== false;
+const agentReady = ({ id, installed, signedIn }: AgentInfo) => installed && (id === "claude-code" ? signedIn === true : signedIn !== false);
 const list = new Intl.ListFormat("en-GB");
 
 /** What's connected, in one line. Anything that couldn't be checked is left out, as its own section says why. */
@@ -43,12 +46,12 @@ function Summary({ providers, agents, services, connectors }: { providers: Asked
   return `You have ${list.format(ready)} ready to use.${waiting > 0 ? ` ${waiting} ${waiting === 1 ? "needs" : "need"} your attention.` : ""}`;
 }
 
-const SECTIONS = [["models", "Models"], ["agents", "Agents"], ["shipping", "Shipping"], ["connectors", "Connectors"]] as const;
+const SECTIONS = [["signins", "Sign-ins"], ["models", "Models"], ["agents", "Agents"], ["shipping", "Shipping"], ["connectors", "Connectors"]] as const;
 
 /** Stays at the top while the page scrolls, shows which section is on screen, and jumps to the others. */
 function Jump() {
   const nav = useRef<HTMLElement>(null);
-  const [current, setCurrent] = useState<string>("models");
+  const [current, setCurrent] = useState<string>("signins");
   useEffect(() => {
     const scroller = nav.current?.closest("main");
     if (!scroller) return;
@@ -56,7 +59,7 @@ function Jump() {
       const line = scroller.getBoundingClientRect().top + 140;
       const passed = SECTIONS.filter(([id]) => (document.getElementById(id)?.getBoundingClientRect().top ?? Infinity) <= line);
       const atEnd = scroller.scrollTop > 0 && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
-      setCurrent((atEnd ? SECTIONS.at(-1) : passed.at(-1))?.[0] ?? "models");
+      setCurrent((atEnd ? SECTIONS.at(-1) : passed.at(-1))?.[0] ?? "signins");
     };
     look();
     scroller.addEventListener("scroll", look, { passive: true });
@@ -116,25 +119,41 @@ function Opens({ verb, name, title = name, solid, wide, children }: { verb: stri
   );
 }
 
-/** Runs a form's work and shows any problem beside it, where it can be fixed. */
+/**
+ * Runs a form's work and shows any problem beside it, where it can be fixed. An address inside the
+ * user's own network comes back as `local_address`, which asks first and then repeats the work with `true`.
+ */
 function useForm() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const submit = async (work: () => Promise<unknown>, done?: string): Promise<boolean> => {
+  const [again, setAgain] = useState<(() => Promise<boolean>) | null>(null);
+  const submit = async (work: (allowLocal: boolean) => Promise<unknown>, done?: string, after?: () => void, allowLocal = false): Promise<boolean> => {
     setBusy(true);
     setError(null);
+    setAgain(null);
     try {
-      await work();
+      await work(allowLocal);
       if (done) toast(done);
+      after?.();
       return true;
     } catch (problem) {
-      setError(messageOf(problem));
+      if (problem instanceof Refused && problem.code === "local_address") setAgain(() => () => submit(work, done, after, true));
+      else setError(messageOf(problem));
       return false;
     } finally {
       setBusy(false);
     }
   };
-  return { error: error && <p className="error" role="alert">{error}</p>, problem: error, busy, submit };
+  const confirm = again && (
+    <div className="local-confirm" role="alert">
+      <p>This address is on your own network or this Mac. Only connect if you trust it.</p>
+      <div className="actions">
+        <Button kind="solid" busy={busy} onClick={() => again()}>Connect anyway</Button>
+        <Button kind="quiet" onClick={() => setAgain(null)}>Cancel</Button>
+      </div>
+    </div>
+  );
+  return { error: <>{error && <p className="error" role="alert">{error}</p>}{confirm}</>, confirm, problem: error, busy, submit };
 }
 
 // Models
@@ -234,7 +253,7 @@ function CustomProvider({ onDone }: { onDone(): void }) {
   const [key, setKey] = useState("");
   const form = useForm();
   return (
-    <form className="sheet-form" onSubmit={(event) => { event.preventDefault(); void form.submit(() => call("addProvider", { name, url, key }), `${name} is connected`).then((ok) => { if (ok) onDone(); }); }}>
+    <form className="sheet-form" onSubmit={(event) => { event.preventDefault(); void form.submit((allowLocal) => call("addProvider", { name, url, key, ...(allowLocal ? { allowLocal } : {}) }), `${name} is connected`, onDone); }}>
       <TextField label="Name" value={name} onChange={setName} autoFocus />
       <TextField label="Address" value={url} onChange={setUrl} placeholder="https://api.example.com/v1" hint="Any OpenAI-compatible address, up to and including the version" />
       <TextField label="Key, if it needs one" secret value={key} onChange={setKey} />
@@ -286,6 +305,55 @@ function Ollama({ provider }: { provider: ProviderInfo }) {
   );
 }
 
+// Sign-ins
+
+function SignIns({ query }: { query: Asked<SignIn> }) {
+  return (
+    <Section id="signins" title="Sign-ins" about="Use the agents and models you already pay for. Each one signs in the way its own company intends, and SPECIALISE never reads or copies the sign-in."
+      action={<Button onClick={query.reload} busy={query.loading && !!query.data}>Check again</Button>}>
+      <Waiting {...query} loading={query.loading && !query.data} what="sign-ins" />
+      <ul className="services signins">
+        {query.data?.map((one) => <SignInCard key={one.id} one={one} />)}
+      </ul>
+    </Section>
+  );
+}
+
+function SignInCard({ one }: { one: SignIn }) {
+  const { id, name, kind, how, installed, signedIn, account, billing, command, help, docs } = one;
+  const [busy, setBusy] = useState(false);
+  const tone: Tone = signedIn ? "good" : installed ? "ask" : "off";
+  const state = how === "none" ? "Nothing to sign in to" : !installed ? "Not installed" : signedIn ? `Signed in${account ? ` as ${account}` : ""}` : "Not signed in";
+  const start = async () => {
+    setBusy(true);
+    const worked = await attempt(async () => {
+      const result = await call("startSignIn", { id });
+      if ("url" in result) window.open(result.url, "_blank", "noopener,noreferrer");
+    });
+    setBusy(false);
+    if (worked) toast(how === "oauth" ? `Finish signing in to ${name} in your browser.` : `Started. Finish signing in to ${name} in the window that opened.`);
+  };
+  return (
+    <li className="card service signin">
+      <div className="service-top">
+        <span className="tile" aria-hidden="true">{name.slice(0, 1).toUpperCase()}</span>
+        <div><h3>{name}</h3><p>{kind === "agent" ? "Agent" : "Models"} · {how === "cli" ? "its own program signs you in" : how === "oauth" ? "browser sign-in" : how === "token" ? "pasted key" : "no account"}</p></div>
+      </div>
+      <p className="pays"><b>Who pays</b> {billing}</p>
+      {command && <pre className="command" aria-label={`Command for ${name}`}>{command}</pre>}
+      <p className="quiet-text">{help}</p>
+      <div className="service-foot">
+        <p className="state" role="status"><Lamp tone={tone} /><span>{state}</span></p>
+        <span className="actions">
+          <External href={docs}>Docs</External>
+          {how !== "none" && installed && !signedIn && <Button kind="solid" busy={busy} onClick={start}>Sign in<span className="unseen"> to {name}</span></Button>}
+          {how !== "none" && installed && signedIn && <Button kind="plain" onClick={() => void attempt(() => call("signOutOf", { id }), `Signed out of ${name}.`)}>Sign out<span className="unseen"> of {name}</span></Button>}
+        </span>
+      </div>
+    </li>
+  );
+}
+
 // Agents
 
 function Agents({ query }: { query: Asked<AgentInfo> }) {
@@ -305,13 +373,14 @@ function Agents({ query }: { query: Asked<AgentInfo> }) {
 function Agent({ agent }: { agent: AgentInfo }) {
   const { id, name, installed, version, signedIn, help, docs, abilities } = agent;
   const ready = agentReady(agent);
-  const status = !installed ? "Not installed" : signedIn === false ? "Installed, but not signed in" : `Ready${version ? `, version ${version}` : ""}`;
+  const status = !installed ? "Not installed" : id === "claude-code" && signedIn === undefined ? "Installed · check sign-in" : signedIn === false ? "Installed, but not signed in" : `Ready${version ? `, version ${version}` : ""}`;
   return (
     <ServiceCard name={name} about={abilities.steer ? "You can guide it while it works." : "Takes guidance once it stops."} tone={ready ? "good" : installed ? "ask" : "off"} state={status}>
       <Opens verb={ready ? "Details" : installed ? "Sign in" : "Set up"} name={name} solid={installed && !ready}>
         {() => (
           <>
             <p className="state"><Lamp tone={ready ? "good" : installed ? "ask" : "off"} />{status}</p>
+            {agent.executable && <p className="quiet-text address">{agent.executable} · {version}</p>}
             {!ready && help && <div><p>{installed ? "Sign in by running this in a terminal:" : "Install it by running this in a terminal:"}</p><pre className="command">{help}</pre></div>}
             <p className="quiet-text">You can start it, answer its questions and stop it. {abilities.steer ? "You can guide it while it works." : "Guidance has to wait until it stops."} Use Git to undo its changes.</p>
             {id === "claude-code" && <p className="quiet-text">Claude Code's own settings also apply. Anything you've allowed there runs without asking here.</p>}
@@ -373,6 +442,9 @@ function Service({ service: { id, connected, account, problem } }: { service: Se
 type Preset = { name: string; url: string; about: string; token?: string };
 const PRESETS: Preset[] = [
   { name: "GitHub", url: "https://api.githubcopilot.com/mcp/", about: "Issues, pull requests and code", token: "https://github.com/settings/personal-access-tokens" },
+  { name: "Railway", url: "https://mcp.railway.com", about: "Railway projects and deployments" },
+  { name: "Render", url: "https://mcp.render.com/mcp", about: "Render services and deployments" },
+  { name: "Slack", url: "https://mcp.slack.com/mcp", about: "Slack conversations and search" },
   { name: "Linear", url: "https://mcp.linear.app/mcp", about: "Issues and projects" },
   { name: "Notion", url: "https://mcp.notion.com/mcp", about: "Pages and databases" },
   { name: "Sentry", url: "https://mcp.sentry.dev/mcp", about: "Errors and traces" },
@@ -404,7 +476,7 @@ function Connectors({ query }: { query: Asked<ConnectorInfo> }) {
 function PresetCard({ preset: { name, url, about, token: page } }: { preset: Preset }) {
   const [token, setToken] = useState("");
   const form = useForm();
-  const add = () => form.submit(() => call("addConnector", { kind: "http", name, url, ...(token ? { token } : {}) }), `Added ${name}`);
+  const add = () => form.submit((allowLocal) => call("addConnector", { kind: "http", name, url, ...(token ? { token } : {}), ...(allowLocal ? { allowLocal } : {}) }), `Added ${name}`);
   return (
     <ServiceCard name={name} about={about} tone={form.problem ? "bad" : "off"} state={form.problem ? <span role="alert">{form.problem}</span> : "Not added"}>
       {page ? (
@@ -417,7 +489,7 @@ function PresetCard({ preset: { name, url, about, token: page } }: { preset: Pre
             </form>
           )}
         </Opens>
-      ) : <Button aria-label={`Add ${name}`} onClick={add}>Add</Button>}
+      ) : <><Button aria-label={`Add ${name}`} onClick={add}>Add</Button>{form.confirm}</>}
     </ServiceCard>
   );
 }
@@ -461,8 +533,8 @@ function OwnConnector({ onDone }: { onDone(): void }) {
   const [where, setWhere] = useState("");
   const [secret, setSecret] = useState("");
   const form = useForm();
-  const submit = () => form.submit(async () => {
-    if (kind === "http") return call("addConnector", { kind, name, url: where, ...(secret ? { token: secret } : {}) });
+  const submit = () => form.submit(async (allowLocal) => {
+    if (kind === "http") return call("addConnector", { kind, name, url: where, ...(secret ? { token: secret } : {}), ...(allowLocal ? { allowLocal } : {}) });
     const [command = "", ...args] = words(where);
     const env = Object.fromEntries(secret.split("\n").map((line) => line.trim()).filter(Boolean).map((line) => {
       const at = line.indexOf("=");
@@ -470,7 +542,7 @@ function OwnConnector({ onDone }: { onDone(): void }) {
       return [line.slice(0, at), line.slice(at + 1)];
     }));
     return call("addConnector", { kind, name, command, args, ...(Object.keys(env).length > 0 ? { env } : {}) });
-  }, `Added ${name}`).then((ok) => { if (ok) onDone(); });
+  }, `Added ${name}`, onDone);
   return (
     <form className="sheet-form" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
       <Choice label="Kind" value={kind} options={[["http", "Web address"], ["command", "Command"]]} onChange={(next) => { setKind(next); setWhere(""); setSecret(""); }} />

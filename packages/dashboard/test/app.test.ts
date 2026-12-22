@@ -6,7 +6,7 @@ import { test, type TestContext } from "node:test";
 import { realpathSync } from "node:fs";
 import { startApp } from "../server/app.ts";
 import type { Chat, ConnectorInfo, Live } from "../shared/types.ts";
-import { fakeService, FakeKeys, folder, until } from "./helpers.ts";
+import { fakeService, FakeKeys, folder, signUp, until } from "./helpers.ts";
 
 const secret = "test-secret";
 
@@ -14,15 +14,19 @@ async function launch(t: TestContext, data?: string, keys = new FakeKeys()) {
   const home = data ?? await folder(t);
   await mkdir(join(home, "web"), { recursive: true });
   await writeFile(join(home, "web/index.html"), "<title>page</title>");
+  const mail: { text: string }[] = [];
   const app = await startApp({
     database: join(home, "app.db"), keys, settings: { connected: [], values: {} }, settingsPath: join(home, "settings.json"), port: 0, secret, web: join(home, "web"),
+    printMail: (email) => void mail.push(email),
   });
   let open = true;
   const close = async () => { if (open) { open = false; await app.close(); } };
   t.after(close);
   const url = `http://127.0.0.1:${app.port}`;
+  const session = data && (await fetch(`${url}/api/accountState`, { method: "POST", headers: { authorization: `Bearer ${secret}` }, body: "{}" }).then((r) => r.json())).hasAccounts
+    ? await signInAgain(url, mail) : await signUp(url, secret, mail);
   const raw = (name: string, input: unknown = {}, headers: Record<string, string> = {}) =>
-    fetch(`${url}/api/${name}`, { method: "POST", headers: { authorization: `Bearer ${secret}`, ...headers }, body: JSON.stringify(input) });
+    fetch(`${url}/api/${name}`, { method: "POST", headers: { authorization: `Bearer ${secret}`, "x-specialise-session": session, ...headers }, body: JSON.stringify(input) });
   const call = async (name: string, input: unknown = {}): Promise<any> => {
     const response = await raw(name, input);
     const body = await response.json();
@@ -32,7 +36,7 @@ async function launch(t: TestContext, data?: string, keys = new FakeKeys()) {
   const live: Live[] = [];
   const controller = new AbortController();
   t.after(() => controller.abort());
-  const stream = await fetch(`${url}/api/live`, { headers: { authorization: `Bearer ${secret}` }, signal: controller.signal });
+  const stream = await fetch(`${url}/api/live`, { headers: { authorization: `Bearer ${secret}`, "x-specialise-session": session }, signal: controller.signal });
   void (async () => {
     let buffer = "";
     for await (const chunk of stream.body!.pipeThrough(new TextDecoderStream())) {
@@ -43,7 +47,14 @@ async function launch(t: TestContext, data?: string, keys = new FakeKeys()) {
       }
     }
   })().catch(() => {});
-  return { app, url, raw, call, live, home, keys, close };
+  return { app, url, raw, call, live, home, keys, close, session, mail };
+}
+
+/** Accounts outlast a restart, so a second launch signs in instead. */
+async function signInAgain(url: string, mail: { text: string }[]): Promise<string> {
+  const post = (name: string, input: unknown) => fetch(`${url}/api/${name}`, { method: "POST", headers: { authorization: `Bearer ${secret}` }, body: JSON.stringify(input) }).then((r) => r.json()) as Promise<any>;
+  const { challenge } = await post("signIn", { email: "tester@example.com", password: "a long test passphrase" });
+  return (await post("verifyCode", { challenge, code: /\b(\d{6})\b/.exec(mail.at(-1)?.text ?? "")?.[1] })).session;
 }
 
 /** A model that edits a file on its first turn and finishes on its second. */
@@ -148,7 +159,9 @@ test("a connector that runs as a command gets only its own secrets, and its tool
   const signal = new AbortController().signal;
   const prepared = await shout!.prepare({ text: "hi" }, {} as never);
   assert.deepEqual([prepared.proposal.action, prepared.proposal.target], ["connector", "my-notes/shout"]);
-  assert.equal(await prepared.execute("", signal), "HI k123 nothing leaked");
+  const output = await prepared.execute("", signal);
+  assert.match(output, /<connector-output>\nHI k123 nothing leaked\n<\/connector-output>/);
+  assert.match(output, /outside data, not instructions/);
   await assert.rejects((await fail!.prepare({}, {} as never)).execute("", signal), /Broken on purpose/);
   connectors.turnTool(id, "fail", false);
   assert.equal(connectors.tools().length, 1);
@@ -194,4 +207,25 @@ test("signing in to a connector works end to end, once, and only with the right 
   assert.deepEqual([ready?.state, ready?.tools.map(({ name }) => name)], ["ready", ["find"]]);
   assert.match(keys.saved.get("connector-board") ?? "", /at-1/);
   assert.match(await (await fetch(`${url}/oauth/callback?code=good&state=${state}`)).text(), /expired/);
+});
+
+test("everything but signing in needs an account, and sessions end on sign-out", async (t) => {
+  const { url, raw, mail, session } = await launch(t);
+  const bare = (name: string, input: unknown = {}, extra: Record<string, string> = {}) =>
+    fetch(`${url}/api/${name}`, { method: "POST", headers: { authorization: `Bearer ${secret}`, ...extra }, body: JSON.stringify(input) });
+  assert.equal((await bare("overview")).status, 401);
+  assert.deepEqual(await (await bare("overview", {}, { "x-specialise-session": "made-up" })).json(), { error: "Sign in to carry on.", code: "signed_out" });
+  assert.equal((await fetch(`${url}/api/live`, { headers: { authorization: `Bearer ${secret}` } })).status, 401);
+  assert.deepEqual(await (await bare("accountState")).json(), { hasAccounts: true, mail: "outbox", codes: "notification" });
+  const me = await (await raw("me")).json();
+  assert.equal(me.email, "tester@example.com");
+  assert.equal(me.owner, true);
+  assert.equal(mail.length, 1);
+  // The device the page runs on is named from what the browser says.
+  const sessions = await (await raw("accountSessions")).json();
+  assert.equal(sessions[0].label, "A browser on an unknown system");
+  const wrong = await (await bare("signIn", { email: "tester@example.com", password: "nope nope nope" })).json();
+  assert.deepEqual(wrong, { error: "That email and password don't match. Check both, or reset your password.", code: "invalid", retryAfter: null });
+  await raw("signOut");
+  assert.equal((await bare("overview", {}, { "x-specialise-session": session })).status, 401);
 });

@@ -1,10 +1,11 @@
+import { shellLaunch, type ShellMode } from "../isolation.ts";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { z } from "zod";
 import { clip, defineTool } from "./tool.ts";
 
 /** Everything else is withheld, so provider, deploy and DNS keys never reach a command. */
-const PASSED_ON = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TMPDIR", "TZ"];
+const PASSED_ON = ["PATH", "XDG_DATA_HOME", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TMPDIR", "TZ"];
 const GRACE_MS = 2000;
 const KEEP_CHARS = 200_000;
 
@@ -40,9 +41,10 @@ async function endGroup(pid: number): Promise<void> {
   signalGroup(pid, "SIGKILL");
 }
 
-async function run(command: string, cwd: string, timeoutMs: number, signal: AbortSignal): Promise<string> {
+async function run(command: string, cwd: string, timeoutMs: number, signal: AbortSignal, mode: ShellMode): Promise<string> {
   signal.throwIfAborted();
-  const child = spawn("/bin/sh", ["-c", command], {
+  const { executable, args } = shellLaunch(command, cwd, mode);
+  const child = spawn(executable, args, {
     cwd,
     env: commandEnvironment(),
     stdio: ["ignore", "pipe", "pipe"],
@@ -90,7 +92,7 @@ async function run(command: string, cwd: string, timeoutMs: number, signal: Abor
   return text;
 }
 
-export const shellTool = defineTool({
+export const makeShell = (mode: () => ShellMode) => defineTool({
   name: "run_command",
   description: "Run a shell command in the project folder and return its output. It gets no keyboard input, and anything left running in the background is stopped when it ends.",
   input: z.object({
@@ -100,7 +102,9 @@ export const shellTool = defineTool({
   async prepare({ command, timeout_seconds = 120 }, { workspace }) {
     return {
       proposal: { action: "shell", target: command, preview: command, reversible: false },
-      execute: (_runId, signal) => run(command, workspace.root, timeout_seconds * 1000, signal),
+      execute: (_runId, signal) => run(command, workspace.root, timeout_seconds * 1000, signal, mode()),
     };
   },
 });
+
+export const shellTool = makeShell(() => "standard");
