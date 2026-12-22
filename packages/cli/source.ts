@@ -3,7 +3,7 @@ import { copyFileSync, existsSync, mkdirSync, globSync, readFileSync, renameSync
 import { join } from "node:path";
 
 // Distribute source only. Never include local configuration, databases or build output.
-const files = ["index.html","styles.css","tools.js","engine.js","scenes.js","fonts/anybody.woff2","fonts/schibsted.woff2","package.json","package-lock.json", ...globSync([
+const files = ["LICENSE","index.html","styles.css","tools.js","engine.js","scenes.js","fonts/anybody.woff2","fonts/schibsted.woff2","package.json","package-lock.json", ...globSync([
   "packages/*/{package,tsconfig}.json", "packages/*/{scripts,src,server,shared,test}/**/*.{ts,swift}",
   "packages/dashboard/web/{index.html,vite.config.ts}", "packages/dashboard/web/src/**/*.{ts,tsx,css,woff2}",
   "packages/desktop/assets/icon.svg", "agents/**/*.{ts,md}", "packages/cli/{README.md,install.ts,source.ts}"

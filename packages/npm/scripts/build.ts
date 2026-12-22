@@ -75,6 +75,7 @@ for (const name of ["specialise", "spc"]) {
 }
 await cp(web, join(stage, "web", "dist"), { recursive: true });
 await cp(join(packages, "npm", "README.md"), join(stage, "README.md"));
+await cp(join(packages, "..", "LICENSE"), join(stage, "LICENSE"));
 await writeFile(join(stage, "package.json"), `${JSON.stringify({
   name: "specialise", version: own.version, type: "module",
   description: "Agents that code, deploy and look after your domains, on your computer.",
@@ -82,6 +83,7 @@ await writeFile(join(stage, "package.json"), `${JSON.stringify({
   homepage: "https://specialise.sammit-b13.workers.dev",
   repository: { type: "git", url: "git+https://github.com/sam123-gamer/specialise.git" },
   bugs: { url: "https://github.com/sam123-gamer/specialise/issues" },
+  license: "MIT",
   engines: { node: ">=24" },
   bin: { specialise: "bin/specialise.mjs", spc: "bin/spc.mjs" },
   files: ["bin", "web"],
