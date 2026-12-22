@@ -115,7 +115,13 @@ export class Vercel {
     if (response.status === 401) throw new Error("Vercel didn't accept that token.");
     const { error } = z.object({ error: z.object({ message: z.string().optional(), invalidToken: z.boolean().optional() }).optional() }).catch({}).parse(parsed ?? {});
     if (error?.invalidToken) throw new Error("Vercel didn't accept that token.");
-    throw new Error(`Vercel: ${error?.message ?? `It answered ${response.status}.`}`);
+    const said = error?.message?.trim();
+    const hint = response.status === 404 ? "Vercel couldn't find what was asked for. Check the project name and that the token's team is the right one."
+      : response.status === 403 ? "That token isn't allowed to do this. Create one with access to the team and project."
+      : null;
+    // Short one-word answers say nothing, so the plain explanation leads.
+    if (hint === null) throw new Error(`Vercel: ${said ?? `It answered ${response.status}.`}`);
+    throw new Error(said && said.length > 12 ? `${hint} Vercel said: ${said}` : hint);
   }
 
   async user(): Promise<string> {

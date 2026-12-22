@@ -5,6 +5,8 @@ import { Alert, Input, Password, passwordReady, problemOf, CodeInput, type Probl
 import { leave, signOut } from "../auth/session.ts";
 import { Ago, Button, Page, Waiting } from "../parts.tsx";
 import { toast, useQuery } from "../state.ts";
+import { RunSetupAgain } from "../onboarding/Checklist.tsx";
+import { Phones } from "./Phones.tsx";
 import "../styles/auth.css";
 
 /** Runs one request at a time and keeps its problem for the form. */
@@ -36,7 +38,9 @@ export function Account() {
         <Password2 />
         <Authenticator on={user.secondStep === "app"} reload={me.reload} />
         <Sessions />
+        <Phones />
         {user.owner && <Mail user={user} reload={me.reload} />}
+        <RunSetupAgain />
         <Danger />
       </>}
     </Page>
@@ -164,7 +168,9 @@ function Mail({ user, reload }: { user: Me; reload(): unknown }) {
   const [from, setFrom] = useState(user.mailFrom ?? "");
   const f = useAct();
   return (
-    <Section title="Email delivery" lead={user.mail === "resend" ? "Sign-in codes are sent with Resend." : "Not set up. Codes show on this computer instead of by email."}>
+    <Section title="Email delivery" lead={user.mail === "resend" ? "Sign-in codes are sent with your Resend key."
+      : user.mail === "relay" ? "Sign-in codes are sent by SPECIALISE. Add your own Resend key to send from your domain."
+      : "Not set up. Codes show on this computer instead of by email."}>
       <form onSubmit={f.act(async () => {
         await call("setUpEmail", { ...(key ? { key } : {}), from: from.trim() });
         setKey(""); toast("Email delivery saved.", false); await reload();
@@ -180,7 +186,7 @@ function Mail({ user, reload }: { user: Me; reload(): unknown }) {
         <Alert problem={f.problem} />
         <div className="acct-row">
           <Button kind="solid" type="submit" busy={f.busy}>Save</Button>
-          {user.mail === "resend" && <Button onClick={f.act(async () => { await call("sendTestEmail"); toast(`Test email sent to ${user.email}.`, false); })}>Send a test email</Button>}
+          {user.mail !== "outbox" && <Button onClick={f.act(async () => { await call("sendTestEmail"); toast(`Test email sent to ${user.email}.`, false); })}>Send a test email</Button>}
         </div>
       </form>
     </Section>

@@ -29,7 +29,7 @@ export function History() {
   }
   return (
     <Page title="History" lead="What was asked, what you allowed, and what changed. Kept on this computer only.">
-      <div className="search"><Icon name="search" /><input type="search" maxLength={200} aria-label="Search history" placeholder="Search tasks, commands, files and domains" value={search} onChange={(event) => setSearch(event.target.value)} /></div>
+      <div className="search"><Icon name="search" /><input type="search" maxLength={200} aria-label="Search history" placeholder="Search history" value={search} onChange={(event) => setSearch(event.target.value)} /></div>
       <div className="memo-line">
         <label>Activity <select value={kind} onChange={event => setKind(event.target.value)}>
           <option value="">All types</option>

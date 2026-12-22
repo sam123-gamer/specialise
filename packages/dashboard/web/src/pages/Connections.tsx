@@ -3,7 +3,8 @@ import type { SignIn } from "../../../shared/signins.ts";
 import type { AgentInfo, ConnectorInfo, ProviderInfo, ServiceInfo } from "../../../shared/types.ts";
 import { call, Refused } from "../api.ts";
 import { Icon } from "../icons.tsx";
-import { Button, Choice, Dialog, External, gigabytes, Lamp, Page, Switch, TextField, Waiting, type Tone } from "../parts.tsx";
+import { OptimisticSwitch } from "../features/OptimisticSwitch.tsx";
+import { Button, Choice, Dialog, External, gigabytes, Lamp, Page, TextField, Waiting, type Tone } from "../parts.tsx";
 import { attempt, messageOf, toast, useApp, useQuery } from "../state.ts";
 
 /** An answer from the service, with a way to ask again. */
@@ -56,8 +57,8 @@ function Jump() {
     const scroller = nav.current?.closest("main");
     if (!scroller) return;
     const look = () => {
-      const line = scroller.getBoundingClientRect().top + 140;
-      const passed = SECTIONS.filter(([id]) => (document.getElementById(id)?.getBoundingClientRect().top ?? Infinity) <= line);
+      const line = scroller.getBoundingClientRect().top + 84; // where a jump lands a section (scroll-margin-top)
+      const passed = SECTIONS.filter(([id]) => (document.getElementById(id)?.getBoundingClientRect().top ?? Infinity) <= line + 1);
       const atEnd = scroller.scrollTop > 0 && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
       setCurrent((atEnd ? SECTIONS.at(-1) : passed.at(-1))?.[0] ?? "signins");
     };
@@ -498,14 +499,19 @@ const STATES: Record<ConnectorInfo["state"], [Tone, string]> = {
   off: ["off", "Off"], connecting: ["work", "Connecting"], ready: ["good", "Connected"], "sign-in": ["ask", "Needs you to sign in"], failed: ["bad", "Not working"],
 };
 
-function Connector({ connector: { id, name, state, problem, signInUrl, tools, address } }: { connector: ConnectorInfo }) {
+/** The library's raw "fetch failed" tells nobody what to do. */
+const friendly = (problem: string | undefined, address: string): string | undefined =>
+  problem && /fetch failed/i.test(problem) ? `Couldn't reach ${address}. Check the address and your connection.` : problem;
+
+function Connector({ connector: { id, name, state, problem: raw, signInUrl, tools, address } }: { connector: ConnectorInfo }) {
+  const problem = friendly(raw, address);
   const form = useForm();
   const [tone, text] = STATES[state];
   const active = tools.filter(({ on }) => on).length;
   const about = PRESETS.find(({ url }) => url === address)?.about ?? address;
   return (
     <ServiceCard name={name} about={about} tone={tone} state={problem ?? (state === "ready" ? `${active} of ${tools.length} tools on` : text)}
-      corner={<Switch label={`${name} on`} on={state !== "off"} onChange={(on) => void attempt(() => call("turnConnector", { id, on }))} />}>
+      corner={<OptimisticSwitch label={`${name} on`} on={state !== "off"} change={(on) => attempt(() => call("turnConnector", { id, on }))} />}>
       {signInUrl && <a className="button solid" href={signInUrl} target="_blank" rel="noopener noreferrer">Sign in<span className="unseen"> to {name}</span></a>}
       {state === "failed" && <Button aria-label={`Try ${name} again`} onClick={() => attempt(() => call("reconnect", { id }))}>Try again</Button>}
       <Opens verb="Manage" name={name} wide={tools.length > 0}>
@@ -514,7 +520,7 @@ function Connector({ connector: { id, name, state, problem, signInUrl, tools, ad
             <p className="quiet-text address">{address}</p>
             {form.error}
             {tools.length > 0 && <ul className="tools">{tools.map((tool) => (
-              <li key={tool.name}><div><b>{tool.name}</b><small>{tool.description}</small></div><Switch label={tool.name} on={tool.on} onChange={(on) => void form.submit(() => call("turnTool", { id, tool: tool.name, on }))} /></li>
+              <li key={tool.name}><div><b>{tool.name}</b><small>{tool.description}</small></div><OptimisticSwitch label={tool.name} on={tool.on} change={(on) => form.submit(() => call("turnTool", { id, tool: tool.name, on }))} /></li>
             ))}</ul>}
             <footer><Button kind="danger" onClick={() => form.submit(() => call("removeConnector", { id }), `Removed ${name}`)}>Remove {name}</Button></footer>
           </>

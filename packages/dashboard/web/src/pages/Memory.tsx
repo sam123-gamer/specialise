@@ -36,6 +36,8 @@ export function Memory() {
   const [query, search] = useState("");
   const [open, show] = useState(false);
   const [remove, confirm] = useState<number>();
+  const [undo, setUndo] = useState<{ folder: string; body: string }>();
+  useEffect(() => { if (!undo) return; const t = setTimeout(() => setUndo(undefined), 10000); return () => clearTimeout(t); }, [undo]);
   const prefs = useQuery("sharing", {});
   const notes = useQuery("recall", { folder, query });
   useEffect(() => {
@@ -56,10 +58,13 @@ export function Memory() {
     <div className="memo-tools"><input aria-label="Search notes" type="search" value={query} maxLength={2000} placeholder="Search notes" onChange={e => search(e.target.value)} /><Button onClick={notes.reload}>Refresh</Button></div>
     <Waiting {...notes} what="notes" />
     {notes.data?.length === 0 && <div className="memo card memo-empty"><h3>No matching notes</h3><p className="memo-hint">From a terminal, try <code>spc remember "Run npm test before shipping"</code>.</p></div>}
+    {undo && <div className="memo-line" role="status"><span>Note deleted.</span><Button onClick={async () => {
+      if (await attempt(() => call("remember", undo), "Note restored")) { setUndo(undefined); await notes.reload(); }
+    }}>Undo</Button></div>}
     {notes.data?.map(note => <article className="memo card" key={note.id}>
       <div className="memo-line"><small>#{note.id}</small><small>{note.folder ? "Project" : "Device"}</small><small>{new Date(note.created).toLocaleString()}</small>
       {remove === note.id ? <><Button kind="danger" onClick={async () => {
-        if (await attempt(() => call("forget", { id: note.id }), "Removed note")) await notes.reload();
+        if (await attempt(() => call("forget", { id: note.id }))) { confirm(undefined); setUndo({ folder: note.folder ?? "", body: note.body }); await notes.reload(); }
       }}>Confirm delete</Button><Button onClick={() => confirm(undefined)}>Cancel</Button></> : <Button kind="quiet" onClick={() => confirm(note.id)}>Delete</Button>}</div>
       <p>{note.body}</p></article>)}
     <p className="memo-hint">Latest 100 matches including device notes. Search from any agent with <code>spc recall</code>.</p>

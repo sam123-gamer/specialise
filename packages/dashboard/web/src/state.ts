@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ChatEvent, Live, Overview } from "../../shared/types.ts";
 import { call, follow, NeedsAccount, onLost, SignedOut, type Input, type Output } from "./api.ts";
+import { clearNotices, notify } from "./features/notices.ts";
 import { Transcript } from "./transcript.ts";
 
 type Topic = Extract<Live, { type: "changed" }>["what"];
@@ -21,6 +22,9 @@ const topics = new Map<Topic | "reconnected", Set<() => void>>();
 const watchers = new Map<string, Set<(event: ChatEvent) => void>>();
 
 function set(change: Partial<AppState>): void {
+  for (const { id, proposal, askedAt } of change.approvals ?? []) {
+    notify({ id: `approval:${id}`, tone: "ask", text: `Approval needed: ${proposal.action} ${proposal.target}`.slice(0, 200), at: Date.parse(askedAt), to: "/needs-you" });
+  }
   state = { ...state, ...change };
   for (const listener of listeners) listener();
 }
@@ -42,7 +46,13 @@ function receive(message: Live): void {
   for (const listener of hearers) listener(message);
   switch (message.type) {
     case "chat": {
-      const others = state.chats.filter(({ id }) => id !== message.chat.id);
+      const { chat } = message;
+      const others = state.chats.filter(({ id }) => id !== chat.id);
+      // Only a task seen running is news when it ends. Stopping one yourself isn't.
+      if (state.chats.some(({ id, status }) => id === chat.id && status === "running") && (chat.status === "completed" || chat.status === "failed" || chat.status === "limit")) {
+        const good = chat.status === "completed";
+        notify({ id: `chat:${chat.id}:${chat.updatedAt}`, tone: good ? "good" : "bad", text: `${good ? "Finished" : "Couldn't finish"}: ${chat.title}`.slice(0, 200), at: Date.now(), to: `/chats/${chat.id}` });
+      }
       set({ chats: [message.chat, ...others].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)) });
       break;
     }
@@ -100,6 +110,7 @@ export function stop(connection: "signed-out" | "needs-account"): void {
   current = null;
   if (state.connection === connection) return;
   clearTimeout(toastTimer);
+  clearNotices();
   state = { ...EMPTY, connection };
   for (const listener of listeners) listener();
 }
@@ -116,6 +127,7 @@ let toastTimer = 0;
 export function toast(text: string, bad = false): void {
   clearTimeout(toastTimer);
   set({ toast: { text, bad } });
+  notify({ id: `toast:${Date.now()}:${text}`, tone: bad ? "bad" : "info", text: text.slice(0, 200), at: Date.now() });
   toastTimer = window.setTimeout(() => set({ toast: null }), bad ? 9000 : 4000);
 }
 export const dismissToast = () => set({ toast: null });

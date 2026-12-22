@@ -1,7 +1,7 @@
 /** Who is using the page, and the account requests it can make. */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes } from "node:crypto";
-import { Accounts, AccountError, Outbox, ResendMailer, type Email, type Mailer } from "@specialise/accounts";
+import { Accounts, AccountError, MailUnreachable, Outbox, ResendMailer, testEmail, type Email, type Mailer } from "@specialise/accounts";
 import type { KeyStore } from "@specialise/engine";
 import { z } from "zod";
 import type { Store } from "./store.ts";
@@ -25,10 +25,12 @@ export function deviceLabel(agent = ""): string {
   return `${app} on ${system}`;
 }
 
-/** Sends through Resend once it's set up. Until then, codes go to whoever started SPECIALISE: a notification in the Mac app (which hands them to `print`), the terminal otherwise. */
+/** Sends through your own Resend key or SPECIALISE's relay. An email that stays here goes to whoever started SPECIALISE: a notification in the Mac app (which hands it to `print`), the terminal otherwise. */
 class Mail implements Mailer {
   #current: Mailer;
   readonly #outbox: Outbox;
+  /** Whether the latest email stayed on this computer because the relay couldn't carry it. */
+  kept = false;
 
   constructor(print: (email: Email, code?: string) => void) {
     // The code is read here, once, and handed on, so whoever shows it never parses email text.
@@ -44,8 +46,19 @@ class Mail implements Mailer {
     this.#current = mailer ?? this.#outbox;
   }
 
-  send(email: Email): Promise<void> {
-    return this.#current.send(email);
+  async send(email: Email): Promise<void> {
+    const current = this.#current;
+    this.kept = false;
+    try {
+      await current.send(email);
+    } catch (error) {
+      // Only a relay that couldn't be reached or isn't working falls back. Any other answer (refused address, busy) is passed on.
+      if (current.kind !== "relay" || !(error instanceof MailUnreachable)) throw error;
+      const cause = error.cause instanceof Error ? error.cause.cause ?? error.cause : error.cause;
+      console.error(`Couldn't reach SPECIALISE's email relay (${cause instanceof Error ? cause.message : error.message}), so this email stays on this computer.`);
+      this.kept = true;
+      await this.#outbox.send(email);
+    }
   }
 }
 
@@ -71,7 +84,56 @@ const resend = (key: string, from: string): ResendMailer => {
   return new ResendMailer({ key, from, ...(base ? { base } : {}) });
 };
 
-/** Where codes show up until email is set up: something handed in to carry them (the Mac app's notification), or the terminal. */
+const RELAY = "https://specialise.sammit-b13.workers.dev/api/mail";
+/** Another relay must use https, except a stand-in on this computer. */
+const relayGiven = (): string | undefined => {
+  const given = process.env.SPECIALISE_MAIL_RELAY;
+  return given && (/^https:\/\/[^\s]+$/.test(given) || /^http:\/\/127\.0\.0\.1:\d+(\/[\w/-]*)?$/.test(given)) ? given : undefined;
+};
+/** Tests must never send real mail, so under the test runner only a stand-in is used. */
+const staysHere = (): boolean =>
+  process.env.SPECIALISE_MAIL === "outbox" || Boolean(process.env.NODE_TEST_CONTEXT && !process.env.SPECIALISE_MAIL_RELAY && !resendBase());
+
+/**
+ * SPECIALISE's own relay. A relay that isn't there (404), is down (5xx) or isn't the relay at all
+ * (not JSON) counts as unreachable, so the code stays on this computer. Only an answer that
+ * refuses this email (4xx) is passed on.
+ */
+class Relay implements Mailer {
+  readonly kind = "relay";
+  readonly #url: string;
+
+  constructor(url: string) {
+    this.#url = url;
+  }
+
+  async send({ to, template }: Email): Promise<void> {
+    if (!template) throw new Error("This email has no template, so it can't be sent through SPECIALISE.");
+    const { name, ...fields } = template;
+    const response = await fetch(this.#url, {
+      method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ template: name, to, ...fields }),
+    }).catch((cause: unknown) => {
+      throw new MailUnreachable("Couldn't reach the email service. Check your connection and try again.", { cause });
+    });
+    const json = (response.headers.get("content-type") ?? "").toLowerCase().includes("json");
+    if (response.status === 404 || response.status >= 500 || (!json && response.status !== 429)) {
+      await response.arrayBuffer().catch(() => undefined);
+      throw new MailUnreachable(`The email relay answered ${response.status}.`);
+    }
+    if (response.ok) return;
+    const body: unknown = await response.json().catch(() => null);
+    const why = typeof body === "object" && body !== null && "message" in body && typeof body.message === "string" ? body.message : `It answered ${response.status}.`;
+    if (response.status === 429) throw new Error("The email service is busy. Wait a minute and ask for a new code.");
+    throw new Error(`The email couldn't be sent. ${why}`);
+  }
+}
+const relay = (): Relay => new Relay(relayGiven() ?? RELAY);
+
+/** Where codes show up when they aren't emailed: something handed in to carry them (the Mac app's notification), or the terminal. */
 const codeIn = (text: string): string | undefined => /\b\d{6}\b/.exec(text)?.[0];
 
 export const codeRoute = (print: unknown): "notification" | "terminal" => (print ? "notification" : "terminal");
@@ -80,17 +142,18 @@ export async function createAccounts(options: { database: string; keys: KeyStore
   const { keys, store } = options;
   const mail = new Mail(options.print ?? ((email, code) => {
     // In the background the output goes to service.log, which shouldn't hold a code.
-    if (process.env.SPECIALISE_SERVICE) return console.log(`A code was sent to ${email.to}, but email isn't set up. Run SPECIALISE in a terminal to see codes.`);
-    console.log(`\nEmail isn't set up yet, so here is what would have been sent to ${email.to}:\n  ${email.subject}${code ? `\n  Code: ${code}` : ""}\n`);
+    if (process.env.SPECIALISE_SERVICE) return console.log(`A code for ${email.to} wasn't emailed. Run SPECIALISE in a terminal to see codes.`);
+    console.log(`\nThis email wasn't sent, so here is what it says, for ${email.to}:\n  ${email.subject}${code ? `\n  Code: ${code}` : ""}\n`);
   }));
   const configure = async () => {
+    if (staysHere()) return mail.use(null);
     const key = envKey() || await keys.get(RESEND_KEY);
     const from = process.env.SPECIALISE_MAIL_FROM?.trim() || store.setting<string | null>("mail-from", null) || TEST_SENDER;
-    mail.use(key ? resend(key, from) : null);
+    mail.use(key ? resend(key, from) : relay());
   };
   await configure().catch((error: unknown) => {
-    console.error(`Email isn't working: ${error instanceof Error ? error.message : String(error)} Codes will show here instead.`);
-    mail.use(null);
+    console.error(`Your Resend settings aren't working: ${error instanceof Error ? error.message : String(error)} SPECIALISE will send codes instead.`);
+    mail.use(staysHere() ? null : relay());
   });
   // Seals codes with a secret kept in the keychain, apart from the database. Without a keychain the package keeps its own.
   const pepper = await keys.get(PEPPER_KEY).catch(() => undefined) ?? await (async () => {
@@ -121,7 +184,7 @@ export async function createAccounts(options: { database: string; keys: KeyStore
   const open = <S extends z.ZodType, R>(input: S, run: (input: z.infer<S>) => R | Promise<R>) => ({ input, run, open: true as const });
 
   const methods = {
-    accountState: open(none, () => ({ hasAccounts: accounts.count() > 0, mail: mail.kind, codes: codeRoute(options.print) })),
+    accountState: open(none, () => ({ hasAccounts: accounts.count() > 0, mail: mail.kind, codes: codeRoute(options.print), kept: mail.kept })),
     // Once the owner exists, only someone signed in may add accounts.
     signUp: open(z.object({ email, name: z.string().max(200), password }), (input) => {
       if (accounts.count() > 0) me();
@@ -173,8 +236,8 @@ export async function createAccounts(options: { database: string; keys: KeyStore
     }),
     sendTestEmail: method(none, async () => {
       const user = me();
-      if (mail.kind !== "resend") throw new Error("Set up email first.");
-      await mail.send({ to: user.email, subject: "SPECIALISE email works", text: "Sign-in codes will arrive like this one.", html: "<p>Sign-in codes will arrive like this one.</p>" });
+      if (mail.kind === "outbox") throw new Error("Set up email first.");
+      await mail.send(testEmail(user.email));
     }),
   };
 

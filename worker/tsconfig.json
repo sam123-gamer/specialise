@@ -1,0 +1,5 @@
+{
+  "extends": "../packages/engine/tsconfig.json",
+  "compilerOptions": { "lib": ["es2026", "dom", "dom.asynciterable"], "types": ["node"] },
+  "include": ["index.ts", "test"]
+}

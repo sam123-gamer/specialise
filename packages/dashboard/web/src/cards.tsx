@@ -15,7 +15,7 @@ export function Card({ title, sub, action, foot, className = "", children }: {
 }
 
 /** One number with its icon, and a line saying how it compares. */
-export function Stat({ label, value, icon, note }: { label: string; value: string; icon: IconName; note: ReactNode }) {
+export function Stat({ label, value, icon, note }: { label: string; value: ReactNode; icon: IconName; note: ReactNode }) {
   return (
     <div className="card stat">
       <div><p>{label}</p><strong className="big-number">{value}</strong></div>

@@ -4,6 +4,7 @@ import type { MachineSample, MachineScan } from "../../../shared/machine.ts";
 import type { SignIn } from "../../../shared/signins.ts";
 import { ask, call } from "../api.ts";
 import { Icon } from "../icons.tsx";
+import { Auto } from "../onboarding/Auto.tsx";
 import { recommend, type Recommendation } from "../onboarding/recommend.ts";
 import { Button, folderName, gigabytes } from "../parts.tsx";
 import { setPrefs, usePrefs } from "../prefs.ts";
@@ -49,10 +50,37 @@ function useAsk<T>(name: string, fresh = 0): { data: T | null; error: string | n
   return { ...state, reload: () => setTurn((n) => n + 1) };
 }
 
+/** Setup runs by itself. The step-by-step screens are there for anyone who wants them, or left them half done. */
 export function Onboarding({ onDone }: { onDone(): void }) {
-  const [step, setStep] = useState<Step>("welcome");
-  const [answers, setAnswers] = useState<Answers>({});
-  const [ready, setReady] = useState(false);
+  const [manual, setManual] = useState<{ step: Step; answers: Answers } | null | "unknown">("unknown");
+
+  // Pick up where an earlier manual visit stopped. A missing or failing answer runs the automatic setup.
+  useEffect(() => {
+    let live = true;
+    const timer = setTimeout(() => live && setManual((now) => (now === "unknown" ? null : now)), 5000);
+    call("onboardingState", {}).then((saved) => {
+      const at = STEPS.find((name) => name === saved.step);
+      if (live) setManual((now) => (now !== "unknown" ? now : at && at !== "welcome" && at !== "done" ? { step: at, answers: saved.answers as Answers } : null));
+    }, () => live && setManual((now) => (now === "unknown" ? null : now)));
+    return () => { live = false; clearTimeout(timer); };
+  }, []);
+
+  if (manual === "unknown") return <div className="onboarding"><p className="loading" role="status">Getting ready</p></div>;
+  if (manual) return <Manual start={manual} onDone={onDone} />;
+  return (
+    <Auto
+      onDone={() => { void call("saveOnboarding", { done: true, step: "done", answers: {} }).catch(() => {}); onDone(); }}
+      onManual={(answers) => {
+        void call("saveOnboarding", { done: false, step: "uses", answers: { ...answers } }).catch(() => {});
+        setManual({ step: "uses", answers });
+      }}
+    />
+  );
+}
+
+function Manual({ start, onDone }: { start: { step: Step; answers: Answers }; onDone(): void }) {
+  const [step, setStep] = useState<Step>(start.step);
+  const [answers, setAnswers] = useState<Answers>(start.answers);
   const [applied, setApplied] = useState<Applied | null>(null);
   const [applyError, setApplyError] = useState<string | null>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -63,14 +91,6 @@ export function Onboarding({ onDone }: { onDone(): void }) {
   const providers = useQuery("providers", {});
   const recommendation = useMemo(() => recommend(scan.data, signIns.data, providers.data ?? null, answers.uses?.includes("local")), [scan.data, signIns.data, providers.data, answers.uses]);
 
-  // Pick up where an earlier visit stopped. A missing or failing answer starts from the top.
-  useEffect(() => {
-    call("onboardingState", {}).then((saved) => {
-      const at = STEPS.find((name) => name === saved.step);
-      if (at && at !== "done") setStep(at);
-      setAnswers(saved.answers as Answers);
-    }).catch(() => {}).finally(() => setReady(true));
-  }, []);
   useEffect(() => { body.current?.focus({ preventScroll: true }); }, [step]);
 
   const save = useCallback((next: Step, change: Answers, done = false) => {
@@ -122,7 +142,6 @@ export function Onboarding({ onDone }: { onDone(): void }) {
     return () => window.removeEventListener("keydown", press);
   }, []);
 
-  if (!ready) return <div className="onboarding"><p className="loading" role="status">Getting ready</p></div>;
   return (
     <div className="onboarding">
       <header className="ob-top">
@@ -174,7 +193,7 @@ function Welcome() {
         <li><b>Sign in</b><span>Only to what you want to use. Skip any of it.</span></li>
         <li><b>Choose a default</b><span>A model and how much agents may do alone.</span></li>
       </ol>
-      <p className="note">Nothing is signed in, downloaded or changed until you say so. Every step can be skipped and redone later.</p>
+      <p className="note">Nothing is signed in or downloaded until you say so. Every step can be skipped and redone later.</p>
     </>
   );
 }

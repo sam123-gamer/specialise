@@ -216,7 +216,7 @@ test("everything but signing in needs an account, and sessions end on sign-out",
   assert.equal((await bare("overview")).status, 401);
   assert.deepEqual(await (await bare("overview", {}, { "x-specialise-session": "made-up" })).json(), { error: "Sign in to carry on.", code: "signed_out" });
   assert.equal((await fetch(`${url}/api/live`, { headers: { authorization: `Bearer ${secret}` } })).status, 401);
-  assert.deepEqual(await (await bare("accountState")).json(), { hasAccounts: true, mail: "outbox", codes: "notification" });
+  assert.deepEqual(await (await bare("accountState")).json(), { hasAccounts: true, mail: "outbox", codes: "notification", kept: false });
   const me = await (await raw("me")).json();
   assert.equal(me.email, "tester@example.com");
   assert.equal(me.owner, true);

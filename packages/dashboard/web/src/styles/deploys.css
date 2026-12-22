@@ -52,3 +52,4 @@
 .recent-name b{display:block;font-weight:500}
 .recent-name small{display:block;color:var(--soft);font-size:var(--text-s)}
 .recent-deploy time{color:var(--soft);font-size:var(--text-s);white-space:nowrap}
+.page > section.memo > h2,.page > section.memo > p{color:var(--soft)}

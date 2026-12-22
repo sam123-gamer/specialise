@@ -42,6 +42,7 @@
       <a href="#builder" data-b>Build an agent</a>
       <a href="#orchestration" data-b>Orchestration</a>
       <a href="#control" data-b>Control</a>
+      <a href="#demo" data-b>Live demo</a>
       <a href="#install" data-b>Install</a>
     </nav>
   </header>
@@ -205,6 +206,49 @@
   </div>
 </section>
 
+<!-- Live demo: a simulated control centre. Everything in it runs in the page. -->
+<section class="sec" id="demo" aria-labelledby="demo-title">
+  <div class="head rv">
+    <h2 class="h" id="demo-title">Take the controls</h2>
+    <p class="sub">Pick an agent, watch its task stream in, then approve the step it’s waiting on. This is a simulation: nothing runs on your computer.</p>
+  </div>
+  <noscript><p>The live demo needs JavaScript.</p></noscript>
+  <div class="cc rv" id="cc">
+    <div class="cc-bar">
+      <dl class="cc-stats">
+        <div><dt>Working</dt><dd data-stat="working">0</dd></div>
+        <div><dt>Needs you</dt><dd data-stat="waiting">0</dd></div>
+        <div><dt>Steps done</dt><dd data-stat="steps">0</dd></div>
+        <div><dt>Tokens</dt><dd data-stat="tokens">0</dd></div>
+      </dl>
+      <div class="cc-tools">
+        <button type="button" data-demo="pause" aria-pressed="false">Pause demo</button>
+        <button type="button" data-demo="restart">Restart</button>
+      </div>
+    </div>
+    <div class="cc-main">
+      <div class="cc-agents" id="ccAgents" role="tablist" aria-label="Agents" aria-orientation="vertical"></div>
+      <div class="cc-panel" id="ccPanel" role="tabpanel" tabindex="0">
+        <div class="cc-task"><h3 id="ccTask">Loading</h3><span id="ccCount">0 tokens</span></div>
+        <ol class="cc-steps" id="ccSteps"></ol>
+        <pre class="cc-out" id="ccOut" tabindex="0" aria-label="Task output"></pre>
+        <div class="cc-gate" id="ccGate">
+          <p id="ccGateText">No approval needed yet.</p>
+          <div>
+            <button type="button" class="ok" data-demo="approve" hidden>Approve</button>
+            <button type="button" data-demo="reject" hidden>Send back</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="cc-deploy">
+      <b id="ccDeployText">Deploy: waiting for Development</b>
+      <ol id="ccStages" aria-label="Deploy stages"><li>Build</li><li>Test</li><li>Release</li><li>Live</li></ol>
+    </div>
+    <p class="sr" id="ccSay" role="status"></p>
+  </div>
+</section>
+
 <!-- Roadmap -->
 <section class="sec" id="next" data-scene="next">
   <div class="head">
@@ -221,10 +265,40 @@
   </div>
 </section>
 
-<section id="install" aria-labelledby="install-title">
+<!-- iPhone teaser -->
+<section class="sec" id="iphone" aria-labelledby="iphone-title">
+  <div class="phone-card rv">
+    <div>
+      <p class="tagline">Coming to iPhone</p>
+      <h2 class="h" id="iphone-title">Your crew, in your pocket</h2>
+      <p>Sign in with your SPECIALISE account and see live stats from your phone: who’s working, what’s finished and what’s waiting for you.</p>
+      <p class="note">Not released yet. The screen shown is a design preview fed by the demo above.</p>
+    </div>
+    <div class="phone" aria-hidden="true">
+      <div class="screen">
+        <p class="ph-time">Specialise<span>Live</span></p>
+        <div class="ph-big"><b data-stat="tokens">0</b><span>tokens today</span></div>
+        <div class="ph-row"><div><b data-stat="working">0</b><span>working</span></div><div><b data-stat="waiting">0</b><span>need you</span></div><div><b data-stat="steps">0</b><span>steps</span></div></div>
+        <ul id="phList"></ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="install" class="rv" aria-labelledby="install-title">
   <div>
-    <h2 class="h" id="install-title">Run it on your Mac.</h2>
+    <h2 class="h" id="install-title">Install it with one command.</h2>
     <p>Work across projects with a terminal, a code browser and 68 local tools. Choose which agents receive your shared notes on first launch.</p>
+    <p class="req">Needs Node.js 24 or newer.</p>
+    <div class="cmd">
+      <p class="cmd-lab">Run it once</p>
+      <div class="cmd-row"><code id="cmd-npx">npx https://specialise.sammit-b13.workers.dev/specialise.tgz</code><button type="button" class="copy" data-copy="cmd-npx" aria-label="Copy the npx command">Copy</button></div>
+    </div>
+    <div class="cmd">
+      <p class="cmd-lab">Or install it for good</p>
+      <div class="cmd-row"><code id="cmd-npm">npm install -g https://specialise.sammit-b13.workers.dev/specialise.tgz</code><button type="button" class="copy" data-copy="cmd-npm" aria-label="Copy the npm install command">Copy</button></div>
+    </div>
+    <p class="sr" id="copySay" role="status"></p>
     <a class="btn solid" download href="SPECIALISE-mac-arm64.zip">Download Mac preview</a>
     <a class="btn" download href="specialise-source.zip">Download source</a>
   </div>

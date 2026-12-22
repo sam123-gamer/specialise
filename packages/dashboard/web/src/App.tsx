@@ -4,7 +4,7 @@ import { asks } from "./approvals.tsx";
 import { startCursor } from "./cursor.ts";
 import { Icon, type IconName } from "./icons.tsx";
 import { startReveal } from "./motion.ts";
-import { Button, chatStatus, Choice, folderName, Lamp, Link, Switch } from "./parts.tsx";
+import { Button, chatStatus, Choice, Dialog, folderName, Lamp, Link, Skeleton, Switch } from "./parts.tsx";
 import { Handoffs } from "./pages/Handoffs.tsx";
 import { Account } from "./pages/Account.tsx";
 import { Device } from "./pages/Device.tsx";
@@ -20,8 +20,13 @@ import { Domains } from "./pages/Domains.tsx";
 import { History } from "./pages/History.tsx";
 import { Rules } from "./pages/Rules.tsx";
 import { setPrefs, usePrefs } from "./prefs.ts";
-import { dismissToast, go, useApp, usePath } from "./state.ts";
-import { SearchPalette, TopBar } from "./TopBar.tsx";
+import { dismissToast, useApp, usePath } from "./state.ts";
+import { TopBar } from "./TopBar.tsx";
+import { newTask } from "./features/actions.ts";
+import { NoticeCentre } from "./features/Notices.tsx";
+import { CommandPalette } from "./features/Palette.tsx";
+import { ShortcutsDialog, useShortcuts } from "./features/Shortcuts.tsx";
+import { ProjectForm } from "./pickers.tsx";
 
 /** Every page. The last two sit under "More" in the sidebar. */
 export const PLACES: readonly { path: string; name: string; icon: IconName; more?: true }[] = [
@@ -33,7 +38,7 @@ export const PLACES: readonly { path: string; name: string; icon: IconName; more
   { path: "deploys", name: "Deploys", icon: "deploy" },
   { path: "domains", name: "Domains", icon: "globe" },
   { path: "connections", name: "Connections", icon: "plug" },
-  { path: "handoffs", name: "Handoffs", icon: "agent" },
+  { path: "handoffs", name: "Handoffs", icon: "handoff" },
   { path: "device", name: "Device", icon: "gear", more: true },
   { path: "account", name: "Account", icon: "agent", more: true },
   { path: "rules", name: "Rules", icon: "shield", more: true },
@@ -46,6 +51,9 @@ export function App() {
   const [page = "", id] = usePath();
   const main = useRef<HTMLElement>(null);
   const [finding, setFinding] = useState(false);
+  const [helping, setHelping] = useState(false);
+  const [adding, setAdding] = useState(false);
+  useShortcuts({ onSearch: () => setFinding(true), onHelp: () => setHelping(true) });
   const chat = page === "chats" ? chats.find((one) => one.id === id) : undefined;
   const title = page === "chats" ? chat?.title ?? "Chat" : page === "deploy" ? "Deploy" : PLACES.find(({ path }) => path === page)?.name ?? "Not found";
   const open = connection !== "signed-out";
@@ -103,7 +111,7 @@ export function App() {
         <TopBar title={title} folder={chat ? folderName(chat.folder) : undefined} />
         <main id="main" tabIndex={-1} ref={main} aria-label={title}>
           {connection === "lost" && <p className="lost" role="status">Lost touch with SPECIALISE. Trying again. If it was closed, start it from the terminal and open the new link.</p>}
-          {connection === "starting" ? <p className="loading page" role="status">Starting</p>
+          {connection === "starting" ? <div className="page"><Skeleton page label="Starting" /></div>
             : page === "" ? <Control />
             : page === "needs-you" ? <NeedsYou />
             : page === "chats" && id ? <ChatPage key={id} id={id} />
@@ -122,7 +130,9 @@ export function App() {
         </main>
       </div>
       {connection === "open" && <FirstRun />}
-      {finding && <SearchPalette onClose={() => setFinding(false)} />}
+      {finding && <CommandPalette onClose={() => setFinding(false)} onOpenProject={() => setAdding(true)} onShortcuts={() => setHelping(true)} />}
+      {helping && <ShortcutsDialog onClose={() => setHelping(false)} />}
+      {adding && <Dialog title="Open a project" onClose={() => setAdding(false)}><ProjectForm onDone={(path) => { setAdding(false); setTimeout(() => newTask(path)); }} /></Dialog>}
       <p className="unseen" role="status">{newest && `A question is waiting: ${asks(newest.proposal)}`}</p>
       <div className="toasts" aria-live="polite">
         {toast && <div className={`toast ${toast.bad ? "bad" : ""}`}><p>{toast.text}</p><Button kind="quiet" onClick={dismissToast}>Dismiss</Button></div>}
@@ -133,28 +143,35 @@ export function App() {
 
 const MAC = /Mac|iPhone|iPad/.test(navigator.userAgent);
 
-/** Opens the dashboard and puts the keyboard in its task box, once the box is drawn. */
-function newTask(): void {
-  go("/");
-  let tries = 20;
-  const look = () => {
-    const box = document.getElementById("task");
-    if (box) {
-      box.focus({ preventScroll: true });
-      box.scrollIntoView({ block: "nearest" });
-    } else if ((tries -= 1) > 0) setTimeout(look, 50);
-  };
-  setTimeout(look);
-}
-
 function Sidebar({ page, id, onSearch }: { page: string; id: string | undefined; onSearch(): void }) {
   const { approvals, chats, projects } = useApp();
-  const { theme, pointer, narrow } = usePrefs();
+  const { theme, pointer, keys, narrow } = usePrefs();
   const base = useId();
   const inMore = PLACES.some(({ path, more }) => more && path === page);
   const [more, setMore] = useState(inMore);
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => { if (inMore) setMore(true); }, [inMore]);
+  // The Settings popover: Escape closes it and hands focus back, and so does tabbing out of it.
+  const settingsButton = useRef<HTMLButtonElement>(null);
+  const settingsMenu = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const menu = settingsMenu.current;
+    if (!menu) return;
+    const shut = () => { if (menu.matches(":popover-open")) menu.hidePopover(); };
+    const key = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || !menu.matches(":popover-open")) return;
+      event.preventDefault();
+      shut();
+      settingsButton.current?.focus();
+    };
+    const out = (event: FocusEvent) => {
+      const to = event.relatedTarget;
+      if (to instanceof Node && !menu.contains(to) && to !== settingsButton.current) shut();
+    };
+    document.addEventListener("keydown", key);
+    menu.addEventListener("focusout", out);
+    return () => { document.removeEventListener("keydown", key); menu.removeEventListener("focusout", out); };
+  }, []);
 
   // Chats under their project folder, the folder with the newest chat first.
   const groups = new Map<string, Chat[]>();
@@ -181,7 +198,7 @@ function Sidebar({ page, id, onSearch }: { page: string; id: string | undefined;
       </div>
       <nav aria-label="Main">
         <ul className="places">
-          <li><button type="button" onClick={newTask} title={narrow ? "New task" : undefined}><Icon name="compose" /><span className="place-name">New task</span></button></li>
+          <li><button type="button" onClick={() => newTask()} title={narrow ? "New task" : undefined}><Icon name="compose" /><span className="place-name">New task</span></button></li>
           <li>
             <button type="button" aria-haspopup="dialog" onClick={onSearch} title={narrow ? "Search" : undefined}>
               <Icon name="search" /><span className="place-name">Search</span><kbd aria-hidden="true">{MAC ? "\u2318K" : "Ctrl K"}</kbd>
@@ -227,11 +244,13 @@ function Sidebar({ page, id, onSearch }: { page: string; id: string | undefined;
         </nav>
       )}
       <div className="rail-foot">
-        <button type="button" popoverTarget={`${base}-menu`} title={narrow ? "Settings" : undefined}><Icon name="gear" /><span className="place-name">Settings</span></button>
+        <NoticeCentre place="rail" />
+        <button type="button" ref={settingsButton} popoverTarget={`${base}-menu`} title={narrow ? "Settings" : undefined}><Icon name="gear" /><span className="place-name">Settings</span></button>
       </div>
-      <div id={`${base}-menu`} popover="auto" className="menu" role="group" aria-labelledby={`${base}-menu-title`}>
+      <div id={`${base}-menu`} ref={settingsMenu} popover="auto" className="menu" role="group" aria-labelledby={`${base}-menu-title`}>
         <h2 id={`${base}-menu-title`}>Settings</h2>
         <div className="line"><span>Theme</span><Choice label="Theme" value={theme} options={[["light", "Light"], ["dark", "Dark"], ["system", "System"]]} onChange={(next) => setPrefs({ theme: next })} /></div>
+        <div className="line"><span>Single-key shortcuts<small>Press ? to see them</small></span><Switch label="Single-key shortcuts" on={keys} onChange={(on) => setPrefs({ keys: on })} /></div>
         <div className="line"><span>Adaptive pointer<small>Shapes itself to what's under it</small></span><Switch label="Adaptive pointer" on={pointer} onChange={(on) => setPrefs({ pointer: on })} /></div>
       </div>
     </div>

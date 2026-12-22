@@ -1,0 +1,72 @@
+/* Command palette options, shortcuts list, notification centre, machine strip, live feed, skeletons. */
+.found .option{display:flex;align-items:center;gap:11px;min-height:36px;padding:7px 10px;border-radius:var(--radius-s);cursor:pointer}
+.found .option .icon{color:var(--soft)}
+.found .option[aria-selected=true]{background:var(--pick)}
+.found .option[aria-selected=true] .icon{color:var(--mark)}
+
+.shortcuts .line{display:flex;align-items:center;justify-content:space-between;gap:14px}
+.shortcuts h3{font-size:var(--text-s);font-weight:500;color:var(--soft)}
+.shortcuts dl{display:grid;margin:0;gap:2px}
+.shortcuts .jumps{grid-template-columns:repeat(auto-fit,minmax(190px,1fr));column-gap:24px}
+.key-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:30px}
+.key-row dd{display:flex;gap:4px;margin:0}
+.key-row kbd{min-width:22px;text-align:center}
+
+.notice-place{display:flex}
+.notice-place.at-rail{display:none}
+.menu.notices{inset:calc(var(--bar-height) + 4px) 10px auto auto;width:min(360px,calc(100vw - 20px));max-height:min(480px,calc(100dvh - 80px));overflow:auto;padding:14px 16px}
+.menu.notices:popover-open{align-content:start;gap:8px}
+.notices header{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.notices ul{display:grid;margin:0;padding:0;list-style:none}
+.notices li{display:flex;gap:10px;padding:9px 0;border-top:1px solid var(--line);font-size:var(--text);line-height:1.35}
+.notices li>i{flex:none;width:8px;height:8px;margin-top:5px;border-radius:50%;background:var(--edge)}
+.notices li[data-unread]>i{background:var(--mark)}
+.notices li[data-unread][data-tone=bad]>i{background:var(--bad)}
+.notices li>div{min-width:0;overflow-wrap:anywhere}
+.notices li a{color:inherit}
+.notices li a:hover{color:var(--link)}
+.notices li small{display:block;margin-top:2px;font-size:var(--text-xs);color:var(--soft)}
+
+.bar .strip{display:flex;gap:14px;margin-right:8px;padding:4px 8px;border-radius:var(--radius-s);color:var(--soft);font-size:var(--text-xs);text-decoration:none}
+.bar .strip:hover{background:var(--hover);color:var(--ink);text-decoration:none}
+.mini{display:flex;align-items:center;gap:6px}
+.mini-track{width:44px;height:5px;border-radius:var(--pill);background:var(--raise);overflow:hidden}
+.mini-track i{display:block;height:100%;background:var(--mark);transition:width .4s var(--ease)}
+.mini-track i[data-warm]{background:var(--bad)}
+.mini b{min-width:4ch;font-weight:500;font-variant-numeric:tabular-nums;text-align:right}
+
+.lately .choice{margin-top:12px}
+.lately .choice span{padding-inline:9px;font-size:var(--text-xs)}
+.lately ol+ol{margin-top:0;padding-top:12px;border-top:1px solid var(--line)}
+.lately li small .lamp{display:inline-block;margin-right:6px}
+.feed-none{display:grid;justify-items:start;gap:10px;margin-top:4px}
+.projects .quiet-text+.button{margin-top:10px}
+
+/* Grey shapes where content is on its way. */
+.skeleton{display:grid;gap:10px;margin:12px 0}
+.skeleton i,.stat strong .blank,.chart.blank{display:block;border-radius:var(--radius-s);background:var(--well)}
+:root[data-theme=dark] :is(.skeleton i,.stat strong .blank,.chart.blank){background:var(--raise)}
+.skeleton i{height:14px}
+.skeleton i:nth-child(2){width:82%}
+.skeleton i:nth-child(3){width:58%}
+.skeleton.page i:first-child{width:220px;height:28px;margin-bottom:12px}
+.skeleton.page i{height:44px}
+.stat strong .blank{width:2.2em;height:1em}
+
+@media (prefers-reduced-motion:no-preference){
+  main>.page{animation:page-in .18s ease-out}
+  .skeleton i,.stat strong .blank,.chart.blank{animation:breathe 1.4s ease-in-out infinite alternate}
+  .lately li.fresh{animation:rise .3s var(--spring)}
+}
+@keyframes page-in{from{opacity:0}}
+@keyframes breathe{to{opacity:.45}}
+
+@media (max-width:900px){
+  .notice-place.at-rail{display:flex;justify-content:center;width:36px}
+  .rail-foot:has(.notice-place){display:flex;align-items:center}
+  .menu.notices{inset:48px 10px auto auto}
+}
+@media (forced-colors:active){
+  .mini-track{border:1px solid CanvasText}
+  .mini-track i,.notices li>i{background:Highlight;forced-color-adjust:none}
+}

@@ -222,6 +222,8 @@ export class Connectors {
     for (let n = 2; taken.has(id); n += 1) id = `${base}-${n}`;
     const { token, env, allowLocal, ...rest } = input;
     const where = rest.kind === "http" ? { kind: rest.kind, url: await vetAddress(rest.url, allowLocal), ...(allowLocal ? { allowLocal } : {}) } : { kind: rest.kind, command: rest.command, args: rest.args };
+    const same = this.#saved().some((saved) => rest.kind === "http" ? saved.kind === "http" && saved.url === (where as { url: string }).url : saved.kind === "command" && saved.command === rest.command && saved.args.join("\0") === rest.args.join("\0"));
+    if (same) throw new Error("That connector is already added.");
     if (token || env) await this.#keys.set(`connector-${id}`, JSON.stringify({ ...(token ? { token } : {}), ...(env ? { env } : {}) }));
     this.#store.saveSetting("connectors", [...this.#saved(), { id, name: input.name, on: true, toolsOff: [], ...where }]);
     this.#store.log("connector", `Added ${input.name}`);

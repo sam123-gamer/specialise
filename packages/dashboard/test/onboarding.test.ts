@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import type { MachineScan } from "../shared/machine.ts";
 import { startApp } from "../server/app.ts";
+import type { App } from "../server/api.ts";
+import { AUTO_PARTS, onboardingMethods, type AutoPart, type AutoResult, type Detect, type FoundAgent } from "../server/onboarding.ts";
+import { Store } from "../server/store.ts";
 import { FakeKeys, folder, signUp } from "./helpers.ts";
 
 const secret = "test-secret";
@@ -66,4 +70,97 @@ test("the checklist reads real data", async (t) => {
   assert.equal(list.authenticator, false);
   await call("hideChecklist");
   assert.equal((await call("checklist")).dismissed, true);
+});
+
+const scanOf = (change: Partial<MachineScan> = {}): MachineScan => ({
+  at: new Date().toISOString(),
+  hardware: { model: "Mac", chip: "Test chip", cores: { total: 8, performance: 4, efficiency: 4 }, gpuCores: null, memory: 32e9, displays: [] },
+  system: { name: "macOS", version: "27.0", arch: "arm64" }, disk: { total: 1e12, free: 5e11 }, battery: null,
+  runtimes: [], editors: [], projects: [], ollama: { installed: false, running: false, models: [] }, docker: { installed: false, running: false },
+  ...change,
+});
+
+/** Automatic setup on a made-up computer, with a real store behind it. */
+async function computer(t: TestContext, options: { scan?: Partial<MachineScan>; agents?: FoundAgent[]; detect?: Partial<Detect>; mail?: string } = {}) {
+  const home = await folder(t);
+  const store = new Store(join(home, "app.db"));
+  t.after(() => store.close());
+  const settings: { connected: string[]; values: Record<string, string>; provider?: string; model?: string } = { connected: [], values: {} };
+  let chosen = 0;
+  // Only what automatic setup touches is filled in, so this stands in for the whole app.
+  const app = {
+    store, broadcast: () => {}, chats: { list: () => [] },
+    account: { me: () => ({ id: "u1", secondStep: "email" }), methods: { accountState: { run: () => ({ mail: options.mail ?? "outbox" }) } } },
+    models: {
+      settings, list: () => [], name: (id: string) => id,
+      choice: async (provider: string, model: string) => { chosen += 1; Object.assign(settings, { provider, model }); },
+    },
+  } as unknown as App;
+  const methods = onboardingMethods(app, { scan: async () => scanOf(options.scan), agents: async () => options.agents ?? [], timeout: 1000, ...options.detect });
+  const run = async () => {
+    const results = {} as Record<AutoPart, AutoResult>;
+    for (const part of AUTO_PARTS) results[part] = await methods.autoSetup.run({ part });
+    return results;
+  };
+  return { home, store, settings, methods, run, choices: () => chosen };
+}
+
+test("automatic setup applies the recommended defaults, and running it twice changes nothing", async (t) => {
+  const home = await folder(t);
+  const newest = join(home, "newest");
+  await mkdir(newest);
+  const { store, settings, methods, run, choices } = await computer(t, {
+    mail: "relay",
+    agents: [{ id: "claude-code", name: "Claude Code", installed: true, signedIn: true }],
+    scan: {
+      projects: [{ name: "newest", path: newest, kind: "Node", updatedAt: new Date().toISOString() }],
+      ollama: { installed: true, running: true, models: [{ name: "qwen:7b", size: 5e9 }] },
+    },
+  });
+  const first = await run();
+  assert.deepEqual(await methods.setupDefaults.run({}), { agent: "claude-code" });
+  assert.deepEqual([settings.provider, settings.model], ["ollama", "qwen:7b"]);
+  assert.equal(first.safety.choice?.safety, "ask-edits");
+  assert.deepEqual(store.setting("rules", []), []);
+  assert.deepEqual(store.projects().map(({ name }) => name), ["newest"]);
+  assert.equal(first.email.state, "done");
+
+  const second = await run();
+  assert.equal(choices(), 1);
+  assert.equal(store.projects().length, 1);
+  assert.deepEqual([second.model.value, second.agents.value], ["ollama · qwen:7b", "Claude Code"]);
+  const list = await methods.checklist.run({});
+  assert.deepEqual([list.agent, list.project, list.firstTask], [true, true, false]);
+});
+
+test("automatic setup works on a computer with nothing installed", async (t) => {
+  const { settings, methods, run } = await computer(t);
+  const result = await run();
+  assert.deepEqual(await methods.setupDefaults.run({}), { agent: "engine" });
+  assert.deepEqual([settings.provider, settings.model], ["kilo", "kilo-auto/free"]);
+  assert.equal(result.project.state, "note");
+  assert.equal(result.email.state, "note");
+});
+
+test("automatic setup keeps rules the person wrote, and only picks an agent it knows is signed in", async (t) => {
+  const { store, run } = await computer(t, { agents: [{ id: "codex", name: "Codex", installed: true }] });
+  store.saveSetting("rules", [{ effect: "deny", action: "shell", pattern: "rm *" }]);
+  const result = await run();
+  assert.equal(result.safety.value, "Your own rules");
+  assert.equal(store.setting<unknown[]>("rules", []).length, 1);
+  assert.equal(result.agents.value, "SPECIALISE");
+});
+
+test("a check that hangs or fails leaves a note and doesn't stop the others", async (t) => {
+  const never = new Promise<never>(() => {});
+  const { run } = await computer(t, { detect: { scan: () => never, agents: async () => { throw new Error("Broken."); }, timeout: 20 } });
+  const result = await run();
+  assert.deepEqual([result.computer.state, result.agents.state, result.project.state], ["note", "note", "note"]);
+  assert.deepEqual([result.model.state, result.safety.state], ["done", "done"]);
+});
+
+test("automatic setup needs a signed-in account and a known part", async (t) => {
+  const { call } = await launch(t);
+  assert.equal((await call("autoSetup", { part: "safety" })).choice.safety, "ask-edits");
+  await assert.rejects(call("autoSetup", { part: "everything" }));
 });

@@ -4,8 +4,19 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "specialise",
   "compatibility_date": "2026-12-22",
+  // Only /api/* runs the Worker first: the mail relay. See worker/README.md.
+  "main": "worker/index.ts",
   "assets": {
     "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"],
     "not_found_handling": "404-page"
-  }
+  },
+  "vars": {
+    "MAIL_FROM": "SPECIALISE <login@mail.theweblo.com>"
+  },
+  "ratelimits": [
+    { "name": "PER_RECIPIENT", "namespace_id": "4101", "simple": { "limit": 5, "period": 60 } },
+    { "name": "PER_IP", "namespace_id": "4102", "simple": { "limit": 20, "period": 60 } }
+  ]
 }

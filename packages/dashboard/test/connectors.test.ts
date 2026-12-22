@@ -128,7 +128,7 @@ test("a connector with a token sends it on every request, keeps it in the keycha
   assert.ok(service.asked.every(({ headers }) => headers.authorization === `Bearer ${TOKEN}`));
   assert.match(keys.saved.get("connector-hub") ?? "", new RegExp(TOKEN));
 
-  await list.add({ kind: "http", name: "Hub again", url: `${service.url}/mcp`, token: "wrong-token-123" });
+  await list.add({ kind: "http", name: "Hub again", url: `${service.url}/mcp?second`, token: "wrong-token-123" });
   assert.match(list.list()[1]?.problem ?? "", /didn't accept/);
 });
 

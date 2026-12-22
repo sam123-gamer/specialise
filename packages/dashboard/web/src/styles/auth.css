@@ -24,9 +24,9 @@
 .auth-alert-slot:empty{display:none}
 .auth-wait{margin:0;color:var(--soft);font-size:var(--text-s)}
 .auth-submit{width:100%;min-height:40px}
-.auth-trust{align-items:flex-start}
-.auth-trust span{display:grid;gap:2px;font-size:var(--text-s)}
-.auth-trust small{color:var(--soft);font-size:var(--text-xs)}
+.auth-trust{flex-wrap:wrap;row-gap:2px}
+.auth-trust span{font-size:var(--text-s)}
+.auth-trust small{flex-basis:100%;color:var(--soft);font-size:var(--text-xs)}
 .auth-more{display:flex;flex-wrap:wrap;gap:4px;justify-content:center}
 .auth-switch{margin:0;text-align:center;color:var(--soft);font-size:var(--text-s)}
 .auth-notice{margin:0;background:var(--tint);border-radius:var(--radius-m);padding:9px 12px;font-size:var(--text-s)}

@@ -23,6 +23,7 @@ import { machineMethods } from "./machine.ts";
 import { signinsMethods } from "./signins.ts";
 import { hostsMethods } from "./hosts.ts";
 import { onboardingMethods } from "./onboarding.ts";
+import { phoneMethods, type PhoneServer } from "./phone.ts";
 import { deployMethods } from "./deploy.ts";
 import { Terminals } from "./terminal.ts";
 import { deployFiles, projectName } from "./vercel.ts";
@@ -38,6 +39,7 @@ export interface App {
   keysSaved: boolean;
   broadcast(message: Live): void;
   account: AccountApi;
+  phone: PhoneServer;
 }
 
 const RuleInput = z.object({ effect: z.enum(["allow", "ask", "deny"]), action: z.enum(ACTIONS), pattern: z.string().trim().min(1).max(500) });
@@ -86,6 +88,7 @@ export function createApi(app: App) {
     ...hostsMethods(app),
     ...onboardingMethods(app),
     ...deployMethods(app),
+    ...phoneMethods(app.phone),
     handoffs: method(none, queue.list),
     queueHandoff: method(HandoffInput, input => {
       const job = queue.queue(input);

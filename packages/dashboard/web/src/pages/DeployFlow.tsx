@@ -33,19 +33,27 @@ function Steps({ session, reload }: { session: DeploySession; reload(): unknown 
   const validName = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(name);
   const builds = chosen !== "vercel";
   const [plan, setPlan] = useState<DeployCommands | null>(null);
+  const [planProblem, setPlanProblem] = useState<string | null>(null);
   const trimmed = build.trim();
   const needsApproval = builds && trimmed !== "";
   useEffect(() => {
     setPlan(null);
+    setPlanProblem(null);
     if (!needsApproval) return;
     let current = true;
-    call("deployCommands", { id, build: trimmed }).then((found) => { if (current) setPlan(found); }, () => {});
+    call("deployCommands", { id, build: trimmed }).then((found) => { if (current) setPlan(found); }, (problem: unknown) => { if (current) setPlanProblem(messageOf(problem)); });
     return () => { current = false; };
   }, [id, trimmed, needsApproval]);
   const approve = async () => {
     setError(null);
     try { setPlan(await call("approveDeployCommands", { id, build: trimmed })); } catch (problem) { setError(messageOf(problem)); }
   };
+
+  const why = running ? null : !validName ? "Fix the name above: use small letters, numbers and dashes."
+    : builds && !output.trim() ? "Enter the output folder above."
+    : needsApproval && planProblem ? "Deploy is off because the build command can't be read. See the message above."
+    : needsApproval && !plan ? "Reading the build command."
+    : needsApproval && !plan?.approved ? "Approve the commands above to turn on Deploy." : null;
 
   const deploy = async () => {
     setError(null);
@@ -63,7 +71,7 @@ function Steps({ session, reload }: { session: DeploySession; reload(): unknown 
         <h2><b>1</b>Project</h2>
         <p className="flow-folder"><code>{folder}</code><span className="capsule">{detected.framework}</span></p>
         <div className="flow-fields">
-          <TextField label="Build command" hint="A script from package.json. Leave empty to upload as it is." value={build} onChange={setBuild} />
+          <TextField label="Build command" hint="Usually a script from package.json. Leave empty to upload as it is." value={build} onChange={setBuild} />
           <TextField label="Output folder" hint="Relative to the project. A dot means the project folder." value={output} onChange={setOutput} />
         </div>
         {detected.note && <p className="quiet-text">{detected.note}</p>}
@@ -93,6 +101,7 @@ function Steps({ session, reload }: { session: DeploySession; reload(): unknown 
         <li className="card">
           <h2><b>3</b>Deploy to {provider.name}</h2>
           <p className="quiet-text">Signed in{provider.account ? ` as ${provider.account}` : ""}.</p>
+          {provider.problem && <p className="quiet-text">{provider.name} didn't confirm the sign-in just now: {provider.problem}{/[.!?]$/.test(provider.problem) ? "" : "."} The deploy will tell you if it fails.</p>}
           <div className="flow-fields">
             <TextField label="Name" hint={validName ? "The site's name at the provider. An existing one is updated." : "Use small letters, numbers and dashes."} value={name} onChange={setName} />
           </div>
@@ -103,6 +112,7 @@ function Steps({ session, reload }: { session: DeploySession; reload(): unknown 
           {needsApproval && (
             <div className="flow-commands">
               <p className="quiet-text">This runs on your computer, with your files. Check what it will run.</p>
+              {planProblem && <p className="error" role="alert">{planProblem}</p>}
               {plan?.commands.map((one) => <p key={one.text}><code>{one.text}</code><span className="quiet-text"> from {one.source}</span></p>)}
               {plan && !plan.approved && <Button onClick={() => void approve()}>Approve these commands</Button>}
               {plan?.approved && <p className="quiet-text">Approved for this project. If a command changes, you'll be asked again.</p>}
@@ -115,6 +125,7 @@ function Steps({ session, reload }: { session: DeploySession; reload(): unknown 
             </Button>
             {running && <Button kind="danger" onClick={() => void attempt(() => call("cancelDeploy", { id }))}>Stop</Button>}
           </div>
+          {why && <p className="quiet-text" role="status">{why}</p>}
           {error && <p className="error" role="alert">{error}</p>}
         </li>
       )}

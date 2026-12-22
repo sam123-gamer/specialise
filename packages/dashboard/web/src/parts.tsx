@@ -1,5 +1,5 @@
 /** Small pieces used on every page. */
-import { useEffect, useId, useRef, useState, type AnchorHTMLAttributes, type ButtonHTMLAttributes, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type AnchorHTMLAttributes, type ButtonHTMLAttributes, type MouseEvent, type ReactNode } from "react";
 import type { Chat } from "../../shared/types.ts";
 import { keepPlace } from "./focus.ts";
 import { go } from "./state.ts";
@@ -159,10 +159,15 @@ export function Page({ title, lead, back, actions, children }: { title: string; 
   );
 }
 
+/** Grey lines where content is on its way, with words for screen readers. */
+export function Skeleton({ label, page }: { label: string; page?: boolean }) {
+  return <div className={`skeleton ${page ? "page" : ""}`.trim()} role="status"><span className="unseen">{label}</span><i aria-hidden="true" /><i aria-hidden="true" /><i aria-hidden="true" /></div>;
+}
+
 /** What a page shows while it waits, or when asking failed. */
 export function Waiting({ loading, error, reload, what }: { loading: boolean; error?: string | undefined; reload(): unknown; what: string }) {
   if (error) return <div className="problem" role="alert"><p>{error}</p><Button onClick={reload}>Try again</Button></div>;
-  return loading ? <p className="loading" role="status">Loading {what}</p> : null;
+  return loading ? <Skeleton label={`Loading ${what}`} /> : null;
 }
 
 const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
@@ -173,7 +178,21 @@ export function ago(time: string | number): string {
   }
   return "just now";
 }
-export const Ago = ({ time }: { time: string | number }) => <time dateTime={new Date(time).toISOString()} title={new Date(time).toLocaleString()}>{ago(time)}</time>;
+// One clock for every relative time on screen. It only runs while something shows one.
+let tick = 0, clock = 0;
+const ticking = new Set<() => void>();
+const onTick = (listener: () => void) => {
+  ticking.add(listener);
+  clock ||= window.setInterval(() => { tick += 1; for (const one of ticking) one(); }, 20_000);
+  return () => {
+    ticking.delete(listener);
+    if (ticking.size === 0) { clearInterval(clock); clock = 0; }
+  };
+};
+export function Ago({ time }: { time: string | number }) {
+  useSyncExternalStore(onTick, () => tick);
+  return <time dateTime={new Date(time).toISOString()} title={new Date(time).toLocaleString()}>{ago(time)}</time>;
+}
 
 export const tokens = (n: number): string => (n < 1000 ? String(n) : n < 1e6 ? `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}K` : `${(n / 1e6).toFixed(1)}M`);
 export const folderName = (path: string): string => path.split("/").filter(Boolean).at(-1) ?? path;

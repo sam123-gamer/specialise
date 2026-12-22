@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, globSync, readFileSync, renameSync, mkdtempSync, rmdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, globSync, readFileSync, renameSync, mkdtempSync, rmdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 // Distribute source only. Never include local configuration, databases or build output.
@@ -19,6 +19,10 @@ if (process.argv.includes("--site")) {
   for (const name of ["index.html","styles.css","tools.js","engine.js","scenes.js","fonts/anybody.woff2","fonts/schibsted.woff2","specialise-source.zip"]) {
     copyFileSync(name,join("dist",name));
   }
+  // The install-with-npm package, served as /specialise.tgz.
+  const packed = "packages/npm/out/specialise.tgz";
+  if (!existsSync(packed)) execFileSync("npm", ["run", "pack:npm"], { stdio: "inherit" });
+  copyFileSync(packed, join("dist", "specialise.tgz"));
   // The Mac preview is too large to serve and only signed for the computer that built it, so the public page leaves it out.
   const page = readFileSync("index.html","utf8");
   const publicPage = page

@@ -3,7 +3,7 @@ import type { Input } from "../api.ts";
 import { call } from "../api.ts";
 import { Icon, type IconName } from "../icons.tsx";
 import { Button, Choice, Page, TextField, Waiting } from "../parts.tsx";
-import { attempt, useQuery } from "../state.ts";
+import { attempt, toast, useQuery } from "../state.ts";
 
 type Rule = Input<"saveRules">["rules"][number];
 const ACTIONS: [Rule["action"], string, string][] = [
@@ -41,7 +41,10 @@ export function Rules() {
       </section>
       <section className="card">
         <header><h2>Add a rule</h2></header>
-        <form className="rule-form" onSubmit={(event) => { event.preventDefault(); void save([...yours, rule], "Added the rule").then((ok) => { if (ok) setRule({ ...rule, pattern: "" }); }); }}>
+        <form className="rule-form" onSubmit={(event) => { event.preventDefault();
+          const pattern = rule.pattern.trim();
+          if (yours.some(one => one.effect === rule.effect && one.action === rule.action && one.pattern === pattern)) { toast("That rule already exists.", true); return; }
+          void save([...yours, { ...rule, pattern }], "Added the rule").then((ok) => { if (ok) setRule({ ...rule, pattern: "" }); }); }}>
           <div className="field"><span className="word" aria-hidden="true">Answer</span><Choice label="Answer" value={rule.effect} options={EFFECTS} onChange={(effect) => setRule({ ...rule, effect })} /></div>
           <div className="field"><label htmlFor="action">When</label><select id="action" value={rule.action} onChange={(event) => setRule({ ...rule, action: event.target.value as Rule["action"] })}>{ACTIONS.map(([id, text]) => <option key={id} value={id}>{text}</option>)}</select></div>
           <TextField label="Matching" value={rule.pattern} onChange={(pattern) => setRule({ ...rule, pattern })} placeholder={ACTIONS.find(([id]) => id === rule.action)?.[2] ?? ""} />

@@ -6,7 +6,8 @@
   "workspaces": ["packages/*"],
   "scripts": {
     "install:cli": "node packages/cli/install.ts",
-    "site:build": "node packages/cli/source.ts --site",
+    "pack:npm": "node packages/npm/scripts/build.ts",
+    "site:build": "npm run pack:npm && node packages/cli/source.ts --site",
     "source": "node packages/cli/source.ts",
     "dashboard": "npm start -w @specialise/dashboard --",
     "engine": "node packages/cli/src/cli.ts",

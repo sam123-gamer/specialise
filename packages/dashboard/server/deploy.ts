@@ -63,7 +63,7 @@ export function deployMethods(app: App, now: () => number = Date.now) {
       const host = listed.find((one) => one.id === id);
       const missing = runner.cli && onPath(runner.cli.command) === null ? runner.cli.install : undefined;
       // Cloudflare deploys with wrangler's sign-in, which a DNS token can't stand in for.
-      const signedIn = id === "cloudflare" ? host?.via === "cli" || await cloudflareSignedIn() : Boolean(host?.connected && !host.problem);
+      const signedIn = id === "cloudflare" ? host?.via === "cli" || await cloudflareSignedIn() : Boolean(host?.connected);
       return {
         id, name: runner.name, ready: signedIn && !missing, signIn: runner.signIn, pays: runner.pays, preview: runner.preview,
         docs: CATALOG.find((one) => one.id === id)?.docs ?? "",
@@ -79,7 +79,8 @@ export function deployMethods(app: App, now: () => number = Date.now) {
 
   /** What a build would run, and whether the person already approved exactly that for this project. */
   const commandsOf = async (session: Session, build: string): Promise<DeployCommands> => {
-    if (!BUILD.test(build) || !session.detected.scripts.includes(BUILD.exec(build)?.[2] ?? "")) throw new Error("The build must be a script from package.json, such as `npm run build`.");
+    const script = BUILD.exec(build)?.[2];
+    if (script !== undefined && !session.detected.scripts.includes(script)) throw new Error(`package.json has no script called ${script}. Check the build command.`);
     const commands = await buildCommands(session.folder, build);
     const known = app.store.setting<Record<string, string[]>>("deploy-approved", {})[session.folder] ?? [];
     return { commands, approved: commands.every((one) => known.includes(one.text)) };
@@ -103,7 +104,9 @@ export function deployMethods(app: App, now: () => number = Date.now) {
       if (build && run.provider !== "vercel") {
         const [, manager = "", script = ""] = BUILD.exec(build) ?? [];
         log(`$ ${build}`);
-        const built = await exec(manager, ["run", script], { cwd: session.folder, signal: stop.signal, timeoutMs: BUILD_MS, line: log });
+        // A typed command runs as typed, in a shell, after the person approved it.
+        const [file, args] = script ? [manager, ["run", script]] : process.platform === "win32" ? ["cmd", ["/c", build]] : ["sh", ["-c", build]];
+        const built = await exec(file, args, { cwd: session.folder, signal: stop.signal, timeoutMs: BUILD_MS, line: log });
         if (built.code !== 0) throw new Error(`The build failed with code ${built.code}. Read the log above, fix it, then deploy again.`);
       }
       const { url } = await runner.deploy({
@@ -173,7 +176,6 @@ export function deployMethods(app: App, now: () => number = Date.now) {
       if (!production && !runner.preview) throw new Error(`${runner.name} has no separate preview here. Choose production.`);
       // Vercel builds on its own servers, so nothing from the repo runs here.
       if (build && provider !== "vercel" && !(await commandsOf(session, build)).approved) throw new Error("Read the commands this build will run, then approve them.");
-      if (build && provider === "vercel") await commandsOf(session, build);
       if (busy.has(session.folder)) throw new Error("A deploy of this folder is already running.");
       busy.add(session.folder);
       const stop = session.stop = new AbortController();

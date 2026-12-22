@@ -9,6 +9,7 @@ import { Connectors } from "./connectors.ts";
 import { Dns } from "./dns.ts";
 import { LocalServer } from "./http.ts";
 import { Models } from "./models.ts";
+import { PhoneServer } from "./phone.ts";
 import { Services, type ServiceAddresses } from "./services.ts";
 import { configureSignins, finishOpenRouter } from "./signins.ts";
 import { Store } from "./store.ts";
@@ -39,7 +40,10 @@ export async function startApp(options: AppOptions) {
     keys, store, ...(options.printMail ? { print: options.printMail } : {}),
   });
   let server: LocalServer | null = null;
-  const broadcast: LocalServer["broadcast"] = (message) => server?.broadcast(message);
+  const phone: PhoneServer = new PhoneServer({
+    store, database: options.database, api: () => api, signedIn: (session) => account.accounts.session(session) !== null,
+  });
+  const broadcast: LocalServer["broadcast"] = (message) => { server?.broadcast(message); phone.broadcast(message); };
   const changed = (what: "connections" | "connectors" | "dns" | "deploys") => broadcast({ type: "changed", what });
 
   const models = new Models({ store, keys, settings: options.settings, settingsPath: options.settingsPath });
@@ -55,7 +59,7 @@ export async function startApp(options: AppOptions) {
     tools: (chat) => [...serviceTools(services, dns, chat), ...connectors.tools()],
   });
 
-  const api = createApi({ store, chats, models, connectors, services, dns, rules, broadcast, keysSaved: keys.permanent, account });
+  const api = createApi({ store, chats, models, connectors, services, dns, rules, broadcast, keysSaved: keys.permanent, account, phone });
   const cli = createCliBridge({ api, secret: options.secret, port: () => server?.port ?? options.port, log: (title) => store.log("cli", title) });
   // Under `node --test`, only write where a test asks, never over the real file.
   const found = options.serviceFolder ?? (process.env.NODE_TEST_CONTEXT ? null : serviceFolder());
@@ -67,6 +71,8 @@ export async function startApp(options: AppOptions) {
     signedIn: (session) => account.accounts.session(session) !== null,
   });
   await server.listen();
+  // Without it only paired phones are affected, so the service still starts.
+  if (store.setting("phoneAccess", false)) await phone.start().catch((error: Error) => console.error("Phones can't connect:", error.message));
   // Without the file only `spc` is affected, so the service still starts.
   if (found) await writeServiceFile(found, server.port, cli.key).catch((error: Error) => console.error("spc can't find this service:", error.message));
   configureSignins({ base: () => `http://127.0.0.1:${server?.port ?? options.port}` });
@@ -80,6 +86,7 @@ export async function startApp(options: AppOptions) {
       if (found) await removeServiceFile(found, cli.key).catch(() => {});
       await chats.closeAll();
       await connectors.closeAll();
+      await phone.close();
       await running.close();
       store.close();
       account.close();

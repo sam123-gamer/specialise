@@ -83,7 +83,8 @@ echo "Current Version ID: 1111"`,
   const root = await files(t, { "index.html": "<h1>hi</h1>", ".env": "SECRET=1", "key.pem": "x", "node_modules/a/i.js": "" });
   const { id } = await api.startDeploySession.run({ folder: root });
   await assert.rejects(async () => api.runDeploy.run({ id, provider: "cloudflare", name: "my-site", production: false }), /no separate preview/);
-  await assert.rejects(async () => api.runDeploy.run({ id, provider: "cloudflare", name: "my-site", production: true, build: "rm -rf /" }), /script from package.json/);
+  await assert.rejects(async () => api.runDeploy.run({ id, provider: "cloudflare", name: "my-site", production: true, build: "make site" }), /approve them/);
+  assert.deepEqual(await api.deployCommands.run({ id, build: "make site" }), { commands: [{ text: "make site", source: "the build command above" }], approved: false });
   await api.runDeploy.run({ id, provider: "cloudflare", name: "my-site", production: true });
   const end = await finished(messages);
   assert.equal(end.type === "deploy" && end.state, "done");

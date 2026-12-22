@@ -29,6 +29,7 @@ export function Auth() {
   const notice = useNotice();
   const [problem, setProblem] = useState<Problem | null>(null);
 
+  const onCode = step?.kind === "code";
   useEffect(() => {
     let live = true;
     call("accountState").then((answer) => {
@@ -40,7 +41,7 @@ export function Auth() {
       if (live && !(error instanceof SignedOut)) setProblem(problemOf(error));
     });
     return () => { live = false; };
-  }, []);
+  }, [onCode]); // Asked again at the code step: whether the code was emailed is only known by then.
 
   const go = (next: Step) => {
     setNotice(null);
@@ -52,8 +53,10 @@ export function Auth() {
   };
 
   const outbox = state?.mail === "outbox";
+  const kept = Boolean(state?.kept);
   const mac = state?.codes === "notification";
-  const where = mac ? "Email isn't set up yet, so your code is in a notification on this Mac." : "Email isn't set up on this computer yet, so your code is in the terminal where SPECIALISE is running.";
+  const where = kept ? (mac ? "Your code is in a notification." : "Your code is in the terminal where SPECIALISE is running.")
+    : mac ? "Email isn't set up yet, so your code is in a notification on this Mac." : "Email isn't set up on this computer yet, so your code is in the terminal where SPECIALISE is running.";
   let screen: ReactNode;
   if (!step) {
     screen = problem
@@ -66,9 +69,9 @@ export function Auth() {
   } else if (step.kind === "forgot") {
     screen = <Forgot email={email} setEmail={setEmail} go={go} />;
   } else if (step.kind === "code") {
-    screen = <Code key={step.challenge.challenge} step={step} email={email} outbox={outbox} where={where} go={go} done={signedIn} />;
+    screen = <Code key={step.challenge.challenge} step={step} email={email} outbox={outbox || kept} where={where} go={go} done={signedIn} />;
   } else if (step.kind === "reset") {
-    screen = <Reset key={step.challenge.challenge} challenge={step.challenge} email={email} outbox={outbox} where={where} go={go} done={signedIn} />;
+    screen = <Reset key={step.challenge.challenge} challenge={step.challenge} email={email} outbox={outbox || kept} where={where} go={go} done={signedIn} />;
   } else if (step.kind === "ended") {
     screen = (
       <Card title={step.title} lead={step.text}>
@@ -270,7 +273,8 @@ function Code({ step, email, outbox, where, go, done }: {
           onComplete={(full) => void send(full)} error={fieldError} />
         <label className="check auth-trust">
           <input type="checkbox" checked={trust} onChange={(event) => setTrust(event.target.checked)} />
-          <span>Trust this device for 30 days<small>Skip the code when you sign in here. Leave this off on a shared computer.</small></span>
+          <span>Trust this device for 30 days</span>
+          <small>Skip the code when you sign in here. Leave this off on a shared computer.</small>
         </label>
         <Alert problem={problem} quietly={Boolean(fieldError)} />
         <Button kind="solid" type="submit" className="button solid auth-submit" busy={form.busy}>{form.busy ? "Checking" : purpose === "verify" ? "Confirm" : "Sign in"}</Button>

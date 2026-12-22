@@ -3,12 +3,23 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { startApp } from "../server/app.ts";
-import { FakeKeys, folder } from "./helpers.ts";
+import { FakeKeys, fakeService, folder } from "./helpers.ts";
 
 const secret = "test-secret";
 const password = "a long test passphrase";
 
-async function launch(t: TestContext) {
+/** Sets environment variables for one test and puts them back afterwards. */
+function setEnv(t: TestContext, values: Record<string, string | undefined>) {
+  const apply = (name: string, value: string | undefined) => { if (value === undefined) delete process.env[name]; else process.env[name] = value; };
+  for (const [name, value] of Object.entries(values)) {
+    const before = process.env[name];
+    apply(name, value);
+    t.after(() => apply(name, before));
+  }
+}
+
+async function launch(t: TestContext, env: Record<string, string | undefined> = { SPECIALISE_MAIL: "outbox" }) {
+  setEnv(t, { SPECIALISE_MAIL: undefined, SPECIALISE_MAIL_RELAY: undefined, SPECIALISE_RESEND_URL: undefined, RESEND_API_KEY: undefined, SPECIALISE_MAIL_FROM: undefined, ...env });
   const home = await folder(t);
   await mkdir(join(home, "web"), { recursive: true });
   await writeFile(join(home, "web/index.html"), "<title>page</title>");
@@ -128,17 +139,9 @@ test("RESEND_API_KEY alone sends codes through Resend, from its test sender unti
     });
   });
   await new Promise<void>((done) => resend.listen(0, "127.0.0.1", done));
-  const before = { key: process.env.RESEND_API_KEY, url: process.env.SPECIALISE_RESEND_URL };
-  process.env.RESEND_API_KEY = "re_from_the_environment";
-  process.env.SPECIALISE_RESEND_URL = `http://127.0.0.1:${(resend.address() as { port: number }).port}`;
-  t.after(() => {
-    resend.close();
-    for (const [name, value] of [["RESEND_API_KEY", before.key], ["SPECIALISE_RESEND_URL", before.url]] as const) {
-      if (value === undefined) delete process.env[name]; else process.env[name] = value;
-    }
-  });
+  t.after(() => void resend.close());
 
-  const { post, mail } = await launch(t);
+  const { post, mail } = await launch(t, { RESEND_API_KEY: "re_from_the_environment", SPECIALISE_RESEND_URL: `http://127.0.0.1:${(resend.address() as { port: number }).port}` });
   assert.equal((await post("accountState")).body.mail, "resend");
   const { body } = await post("signUp", { email: "a@example.com", name: "A", password });
   assert.equal(mail.length, 0, "nothing falls back to the local outbox");
@@ -155,4 +158,70 @@ test("RESEND_API_KEY alone sends codes through Resend, from its test sender unti
   assert.equal((await post("setUpEmail", { from: "SPECIALISE <login@example.com>" }, session)).status, 200);
   assert.equal((await post("sendTestEmail", {}, session)).status, 200);
   assert.equal(sent.at(-1)?.body.from, "SPECIALISE <login@example.com>");
+});
+
+test("without a key, only the template's fields go to the relay", async (t) => {
+  const relay = await fakeService(t, () => ({ body: {} }));
+  const { post, mail } = await launch(t, { SPECIALISE_MAIL_RELAY: `${relay.url}/api/mail` });
+  assert.equal((await post("accountState")).body.mail, "relay");
+  const { body } = await post("signUp", { email: "a@example.com", name: "A", password });
+  const sent = relay.asked[0]?.json();
+  assert.deepEqual(Object.keys(sent).sort(), ["code", "template", "to"]);
+  assert.equal(sent.template, "verify");
+  assert.equal(sent.to, "a@example.com");
+  assert.equal(relay.asked[0]?.url.pathname, "/api/mail");
+  assert.equal(mail.length, 0);
+  const session = (await post("verifyCode", { challenge: body.challenge, code: sent.code })).body.session as string;
+  assert.equal((await post("me", {}, session)).body.mail, "relay");
+  assert.equal((await post("sendTestEmail", {}, session)).status, 200);
+  assert.deepEqual(relay.asked.at(-1)?.json(), { template: "test", to: "a@example.com" });
+});
+
+test("an unreachable relay leaves the code on this computer", async (t) => {
+  // Port 1 has nothing listening.
+  const { post, mail, lastCode } = await launch(t, { SPECIALISE_MAIL_RELAY: "http://127.0.0.1:1/api/mail" });
+  const logged = t.mock.method(console, "error", () => {});
+  const { body } = await post("signUp", { email: "a@example.com", name: "A", password });
+  assert.equal(mail.length, 1);
+  assert.ok(logged.mock.calls.some((call) => String(call.arguments[0]).includes("email relay")));
+  assert.ok(!JSON.stringify(logged.mock.calls.map((call) => call.arguments)).includes(lastCode()), "the reason never includes the code");
+  assert.ok((await post("verifyCode", { challenge: body.challenge, code: lastCode() })).body.session);
+});
+
+for (const [name, reply] of [
+  ["isn't there (404)", { status: 404, body: "not found", headers: { "content-type": "text/plain" } }],
+  ["is down (503)", { status: 503, body: { message: "down" } }],
+  ["isn't the relay (html)", { status: 200, body: "<html></html>", headers: { "content-type": "text/html" } }],
+] as const) {
+  test(`a relay that ${name} leaves the code on this computer`, async (t) => {
+    const relay = await fakeService(t, () => reply);
+    const { post, mail, lastCode } = await launch(t, { SPECIALISE_MAIL_RELAY: `${relay.url}/api/mail` });
+    const logged = t.mock.method(console, "error", () => {});
+    const { body } = await post("signUp", { email: "a@example.com", name: "A", password });
+    assert.equal(mail.length, 1);
+    assert.equal((await post("accountState")).body.kept, true);
+    assert.ok(!JSON.stringify(logged.mock.calls.map((call) => call.arguments)).includes(lastCode()), "the log never includes the code");
+    assert.ok((await post("verifyCode", { challenge: body.challenge, code: lastCode() })).body.session);
+  });
+}
+
+test("a relay that refuses the address is reported", async (t) => {
+  const relay = await fakeService(t, () => ({ status: 422, body: { message: "That address isn't valid." } }));
+  const { post, mail } = await launch(t, { SPECIALISE_MAIL_RELAY: `${relay.url}/api/mail` });
+  const refused = await post("signUp", { email: "a@example.com", name: "A", password });
+  assert.equal(refused.body.code, "mail_failed");
+  assert.equal(mail.length, 0);
+});
+
+test("a relay that refuses is reported, not worked around", async (t) => {
+  const relay = await fakeService(t, () => ({ status: 429, body: { message: "Too many" } }));
+  const { post, mail } = await launch(t, { SPECIALISE_MAIL_RELAY: `${relay.url}/api/mail` });
+  const refused = await post("signUp", { email: "a@example.com", name: "A", password });
+  assert.equal(refused.body.code, "mail_failed");
+  assert.equal(mail.length, 0);
+});
+
+test("the test runner never sends real mail by itself", async (t) => {
+  const { post } = await launch(t, { RESEND_API_KEY: "re_not_a_real_key" });
+  assert.equal((await post("accountState")).body.mail, "outbox");
 });

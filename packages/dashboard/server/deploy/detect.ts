@@ -45,10 +45,11 @@ export const BUILD = /^(npm|pnpm|yarn|bun) run ([\w:.-]+)$/;
 /** Every command a build would run: the one chosen, the script behind it, and the pre and post scripts the manager adds. */
 export async function buildCommands(folder: string, build: string): Promise<DeployCommand[]> {
   const [, , script = ""] = BUILD.exec(build) ?? [];
+  if (!script) return [{ text: build, source: "the build command above" }];
   const text = await readFile(join(folder, "package.json"), "utf8").catch(() => "{}");
   let scripts: Record<string, string> = {};
   try { scripts = Manifest.parse(JSON.parse(text)).scripts ?? {}; } catch { /* detect() already says it can't be read */ }
-  const commands: DeployCommand[] = [{ text: build, source: "The build command above" }];
+  const commands: DeployCommand[] = [{ text: build, source: "the build command above" }];
   for (const name of [`pre${script}`, script, `post${script}`]) {
     const body = scripts[name];
     if (body !== undefined) commands.push({ text: `${name}: ${body}`, source: `package.json, scripts.${name}` });

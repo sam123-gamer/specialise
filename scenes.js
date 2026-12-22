@@ -277,7 +277,7 @@
   };
 
   /* focused controls never sit under the approval panel or the dock */
-  const dockEl = $('.dock'), clear = () => root.style.setProperty('--pad', Math.max(dockEl.offsetHeight + 32, ask.hidden ? 0 : ask.offsetHeight + 32) + 'px');
+  const dockEl = $('.dock'), clear = () => root.style.setProperty('--clear', Math.max(dockEl.offsetHeight + 32, ask.hidden ? 0 : ask.offsetHeight + 32) + 'px');
   document.addEventListener('focusin', e => {
     clear(); const t = e.target; if (!t.getBoundingClientRect || t.closest('.ask,.dock')) return;
     const r = t.getBoundingClientRect(); let over = 0;
@@ -292,4 +292,160 @@
     if (calm) { secs.forEach(start); return; }
     setTimeout(watch, 250);
   });
+})();
+
+/* ---------- extras: reveals, copy buttons and the live demo ----------
+   Independent of the crew: nothing here uses the build clock. */
+(() => {
+  const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  if (!calm && 'IntersectionObserver' in window) {
+    const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting || e.boundingClientRect.top < 0) { e.target.classList.add('in'); io.unobserve(e.target); } }), { rootMargin: '0px 0px -8% 0px' });
+    $$('.rv').forEach(el => io.observe(el));
+    document.documentElement.classList.add('reveal');
+  }
+
+  /* copy buttons */
+  $$('.copy').forEach(b => {
+    let timer;
+    b.addEventListener('click', async () => {
+      const code = document.getElementById(b.dataset.copy);
+      let ok = true;
+      try { await navigator.clipboard.writeText(code.textContent); }
+      catch {
+        const range = document.createRange(); range.selectNodeContents(code);
+        getSelection().removeAllRanges(); getSelection().addRange(range);
+        ok = document.execCommand('copy');
+      }
+      clearTimeout(timer); b.textContent = ok ? 'Copied' : 'Selected'; b.classList.toggle('done', ok);
+      $('#copySay').textContent = ok ? 'Command copied' : 'Copying is blocked here. The command is selected, so copy it by hand.';
+      timer = setTimeout(() => { b.textContent = 'Copy'; b.classList.remove('done'); $('#copySay').textContent = ''; }, 2200);
+    });
+  });
+
+  /* live demo. `gate` marks the step that waits for approval. */
+  const AGENTS = [
+    { name: 'Development', task: 'Ship the new product pages', gateText: 'Development wants to deploy 24 pages to production.', steps: [
+      ['Read brief', 'Reading the brief and last week’s decisions.\n24 product pages, launch 1 March.'],
+      ['Write code', 'Editing src/pages/catalogue.tsx\n+ grid layout, lazy images, price formatting\n+ 6 files changed'],
+      ['Run tests', 'npm test\n  catalogue  18 passed\n  checkout   11 passed\n29 passed, 0 failed'],
+      ['Deploy', 'Uploading the build…\nRunning health checks…\nAll routes return 200.', true] ] },
+    { name: 'Research', task: 'Find what buyers asked for last year', steps: [
+      ['Gather', 'Searching 3 shared folders and the support inbox export.\n212 messages matched.'],
+      ['Check', 'Comparing requests against order history.\nDropped 2 claims with a single source.'],
+      ['Rank', '1. Sizes shown in centimetres\n2. Delivery dates before checkout\n3. A printable price list'],
+      ['Report', 'Wrote findings.md to shared context.\nConfidence: high for 1 and 2, medium for 3.'] ] },
+    { name: 'Design', task: 'Lay out the spring catalogue', steps: [
+      ['Brief', 'Reading findings.md from Research.'],
+      ['Grid', 'Trying 3 and 4 column grids.\nKeeping 3: photographs stay legible on a phone.'],
+      ['Pages', 'Pages 1–8 laid out.\nPages 9–16 laid out.\nPages 17–24 laid out.'],
+      ['Review', 'Contrast checked on every page.\nHanded the layouts to Development.'] ] },
+    { name: 'Marketing', task: 'Draft the launch announcement', gateText: 'Marketing wants to send the announcement to 1,840 subscribers.', steps: [
+      ['Plan', 'Audience: returning buyers.\nChannel: email, then the site banner.'],
+      ['Draft', 'Subject: The spring catalogue is here\n\nSizes in centimetres, delivery dates up front,\nand a price list you can print.'],
+      ['Check', 'Every claim matches findings.md.\nLinks resolve.'],
+      ['Send', 'Sent to 1,840 subscribers.\nReplies will go to the shared inbox.', true] ] },
+  ];
+  const list = $('#ccAgents'), panel = $('#ccPanel'), out = $('#ccOut'), gate = $('#ccGate'), deploy = $('.cc-deploy'), stages = $$('#ccStages li');
+  const approve = $('[data-demo=approve]'), reject = $('[data-demo=reject]');
+  const fmt = n => n.toLocaleString('en-US');
+  let agents, current = 0, paused = false, visible = false, timer = 0, rel = 0, relWait = 0;
+  const say = t => { $('#ccSay').textContent = t; };
+  const set = (el, t) => { if (el.textContent !== t) el.textContent = t; };
+
+  const tabs = AGENTS.map((a, i) => {
+    const b = document.createElement('button'); b.type = 'button'; b.role = 'tab'; b.id = 'ccTab' + i; b.setAttribute('aria-controls', 'ccPanel');
+    b.innerHTML = `<i aria-hidden="true"></i><b>${a.name}</b><small></small>`;
+    b.onclick = () => select(i); list.append(b); return b;
+  });
+  const phone = AGENTS.map(a => { const li = document.createElement('li'), s = document.createElement('span'); li.append(a.name, s); $('#phList').append(li); return li; });
+
+  function reset() {
+    agents = AGENTS.map((a, i) => ({ ...a, step: 0, pos: 0, log: '', tokens: 0, state: 'working', hold: i * 14, approved: false }));
+    rel = 0; relWait = 0; say(''); select(current); deployment();
+  }
+  function select(i) {
+    current = i;
+    tabs.forEach((t, n) => { t.setAttribute('aria-selected', n === i); t.tabIndex = n === i ? 0 : -1; });
+    panel.setAttribute('aria-labelledby', 'ccTab' + i);
+    set($('#ccTask'), agents[i].task);
+    $('#ccSteps').replaceChildren(...agents[i].steps.map(s => { const li = document.createElement('li'); li.textContent = s[0]; return li; }));
+    out.textContent = agents[i].log; out.scrollTop = out.scrollHeight;
+    render();
+  }
+  list.addEventListener('keydown', e => {
+    const move = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+    const n = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : move ? (current + move + tabs.length) % tabs.length : null;
+    if (n === null) return; e.preventDefault(); select(n); tabs[n].focus();
+  });
+
+  function advance(a) {
+    if (a.state !== 'working') return;
+    if (a.hold > 0) { a.hold--; return; }
+    const [label, text, gated] = a.steps[a.step];
+    if (gated && !a.approved) { a.state = 'waiting'; say(a.gateText + ' Approval needed.'); return; }
+    const chunk = calm ? text.length : 3, head = a.pos ? '' : `${a.step ? '\n\n' : ''}› ${label}\n`;
+    const piece = head + text.slice(a.pos, a.pos + chunk);
+    a.pos += chunk; a.log += piece; a.tokens += Math.ceil(Math.min(chunk, text.length) / 3) * 7;
+    if (a === agents[current]) { const stick = out.scrollHeight - out.scrollTop - out.clientHeight < 40; out.append(piece); if (stick) out.scrollTop = out.scrollHeight; }
+    if (a.pos >= text.length) {
+      a.pos = 0; a.step++; a.hold = calm ? 24 : 12;
+      if (a.step === a.steps.length) { a.state = 'done'; say(`${a.name} finished: ${a.task}.`); }
+    }
+  }
+  /* the pipeline follows Development: build after the code, test after the tests, then release once approved */
+  function release() {
+    const d = agents[0];
+    if (d.approved && rel < 4 && ++relWait > 14) { relWait = 0; rel = Math.max(rel, 2) + 1; if (rel === 4) say('Deploy succeeded. The new pages are live.'); deployment(); }
+    else if (!d.approved && d.step >= 2) { const n = d.step >= 3 ? 2 : 1; if (n !== rel) { rel = n; deployment(); } }
+  }
+  function deployment() {
+    stages.forEach((li, n) => { li.className = n < rel ? 'ok' : n === rel && rel ? 'now' : ''; });
+    deploy.classList.toggle('live', rel === 4);
+    set($('#ccDeployText'), rel === 4 ? 'Deploy succeeded: live' : agents[0].approved ? 'Deploy: releasing' : rel === 2 ? 'Deploy: ready for your approval' : 'Deploy: waiting for Development');
+  }
+
+  function render() {
+    agents.forEach((a, i) => {
+      const doing = a.state === 'waiting' ? 'Needs your approval' : a.state === 'done' ? 'Finished' : a.steps[a.step][0];
+      tabs[i].dataset.state = a.state; set($('small', tabs[i]), doing);
+      phone[i].className = a.state; set($('span', phone[i]), a.state === 'waiting' ? 'Needs you' : a.state === 'done' ? 'Done' : doing);
+    });
+    const stat = { working: agents.filter(a => a.state === 'working').length, waiting: agents.filter(a => a.state === 'waiting').length, steps: agents.reduce((n, a) => n + a.step, 0), tokens: agents.reduce((n, a) => n + a.tokens, 0) };
+    for (const k in stat) $$(`[data-stat=${k}]`).forEach(el => set(el, fmt(stat[k])));
+    const a = agents[current];
+    set($('#ccCount'), fmt(a.tokens) + ' tokens');
+    $$('#ccSteps li').forEach((li, n) => { li.className = n < a.step ? 'ok' : n === a.step && a.state !== 'done' ? 'now' : ''; });
+    const asking = a.state === 'waiting';
+    gate.classList.toggle('asking', asking); approve.hidden = reject.hidden = !asking;
+    const other = agents.find(x => x.state === 'waiting');
+    set($('#ccGateText'), asking ? a.gateText : a.state === 'done' ? 'Finished. Nothing left to approve.' : other ? `${other.name} is waiting for your approval.` : 'No approval needed yet.');
+  }
+
+  function tick() { agents.forEach(advance); release(); render(); }
+  /* only runs while someone can see it */
+  function run() {
+    const on = visible && !paused && !document.hidden;
+    if (on && !timer) timer = setInterval(tick, 55);
+    if (!on && timer) { clearInterval(timer); timer = 0; }
+  }
+  function setPause(p) { paused = p; const b = $('[data-demo=pause]'); b.setAttribute('aria-pressed', p); b.textContent = p ? 'Resume demo' : 'Pause demo'; run(); }
+  $('#cc').addEventListener('click', e => {
+    const act = e.target.closest('[data-demo]')?.dataset.demo; if (!act) return;
+    const a = agents[current];
+    if (act === 'pause') return setPause(!paused);
+    if (act === 'restart') { current = 0; reset(); return setPause(false); }
+    if (act === 'approve') { a.approved = true; a.state = 'working'; say(`Approved. ${a.name} is carrying on.`); }
+    if (act === 'reject') {
+      /* goes back one step and asks again */
+      a.step--; a.pos = 0; a.state = 'working'; const note = '\n\n› Sent back by you. Checking the work again.';
+      a.log += note; out.append(note); say(`Sent back to ${a.name}.`); if (current === 0) { rel = 1; deployment(); }
+    }
+    tabs[current].focus(); if (paused) setPause(false); deployment(); render();
+  });
+  reset();
+  new IntersectionObserver(([e]) => { visible = e.isIntersecting; run(); }).observe($('#cc'));
+  new IntersectionObserver(([e]) => { if (e.isIntersecting && !timer && !paused && agents.every(a => !a.tokens)) for (let i = 0; i < 40; i++) tick(); }).observe($('#iphone'));
+  document.addEventListener('visibilitychange', run);
 })();
