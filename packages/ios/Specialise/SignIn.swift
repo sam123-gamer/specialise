@@ -37,6 +37,7 @@ struct ConnectView: View {
         macs
         if let problem = problem ?? client.pairProblem { Text(problem).font(.footnote).foregroundStyle(Theme.red) }
         paste
+        demo
       }
       .padding(24)
     }
@@ -123,6 +124,17 @@ struct ConnectView: View {
         Label("Paste a link instead", systemImage: "link").font(.subheadline)
       }
       .foregroundStyle(Theme.quiet)
+    }
+  }
+
+  private var demo: some View {
+    VStack(spacing: 8) {
+      Button { client.startDemo() } label: {
+        Text("Try the demo").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 8)
+      }
+      .buttonStyle(.bordered).buttonBorderShape(.roundedRectangle(radius: 14))
+      .disabled(busy)
+      Text("Sample data, no Mac needed.").font(.footnote).foregroundStyle(Theme.quiet)
     }
   }
 

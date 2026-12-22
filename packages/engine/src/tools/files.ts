@@ -1,3 +1,4 @@
+import { stat } from "node:fs/promises";
 import { z } from "zod";
 import { hash, readIfPresent } from "../checkpoints.ts";
 import { defineTool } from "./tool.ts";
@@ -6,6 +7,8 @@ const MAX_LINES = 2000;
 /** Characters returned by one read, and in one line of it. */
 const MAX_OUTPUT = 60_000;
 const MAX_LINE = 2_000;
+/** Larger files aren't loaded at all. */
+const MAX_BYTES = 2 * 1024 * 1024;
 
 function decode(data: Buffer, shown: string): string {
   try {
@@ -74,6 +77,10 @@ export const readFileTool = defineTool({
     return {
       proposal: { action: "read", target: file.shown, preview: `Read ${file.shown}`, reversible: true },
       async execute() {
+        const bytes = await stat(file.absolute).then((found) => found.size, () => 0);
+        if (bytes > MAX_BYTES) {
+          throw new Error(`${file.shown} is ${(bytes / 1024 / 1024).toFixed(1)} MB, too large to read (the limit is 2 MB). Find lines with the search tool, or print a range with run_command, such as sed -n '1,200p'.`);
+        }
         const data = await readIfPresent(file.absolute);
         if (data === null) throw new Error(`${file.shown} doesn't exist.`);
         if (data.length === 0) return "(empty file)";

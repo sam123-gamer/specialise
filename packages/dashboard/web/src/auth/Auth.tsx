@@ -203,7 +203,7 @@ function Forgot({ email, setEmail, go }: { email: string; setEmail(email: string
 const ENDED: Record<string, string> = { expired: "This code has expired", used_up: "Too many wrong codes" };
 
 /** Asking for another code, after the wait the service sets. */
-function useResend(challenge: Challenge, onSent: (next: Challenge) => void, onEnded: (code: string, text: string) => void) {
+function useResend(challenge: Challenge, onSent: (next: Challenge) => void, onEnded: (code: string, text: string) => void, local: boolean) {
   const [until, setUntil] = useState(() => Date.now() + RESEND_WAIT);
   const [said, setSaid] = useState("");
   const left = useCountdown(until);
@@ -215,7 +215,7 @@ function useResend(challenge: Challenge, onSent: (next: Challenge) => void, onEn
     try {
       const next = how === "email" ? await call("emailInstead", { challenge: challenge.challenge }) : await call("resendCode", { challenge: challenge.challenge });
       setUntil(Date.now() + RESEND_WAIT);
-      setSaid(`We sent a new code to ${next.sentTo}.`);
+      setSaid(local ? "There's a new code on this computer." : `We sent a new code to ${next.sentTo}.`);
       onSent(next);
     } catch (error) {
       const problem = problemOf(error);
@@ -238,7 +238,7 @@ function Code({ step, email, outbox, where, go, done }: {
   const [trust, setTrust] = useState(false);
   const form = useForm();
   const end = (code: string, text: string) => go({ kind: "ended", title: ENDED[code] ?? "This attempt has ended", text, from: step.from });
-  const again = useResend(challenge, setChallenge, end);
+  const again = useResend(challenge, setChallenge, end, outbox);
   const app = challenge.method === "app" && !recovery;
 
   const send = (given: string) => form.run(async () => {
@@ -257,9 +257,10 @@ function Code({ step, email, outbox, where, go, done }: {
   }, "code")();
 
   const purpose = challenge.purpose;
-  const title = recovery ? "Use a recovery code" : app ? "Enter your authenticator code" : purpose === "verify" ? "Confirm your email" : "Check your email";
+  const title = recovery ? "Use a recovery code" : app ? "Enter your authenticator code" : purpose === "verify" ? "Confirm your email" : outbox ? "Enter your code" : "Check your email";
   const lead = recovery ? "Enter one of the recovery codes you saved when you turned on the authenticator app. Each one works once."
     : app ? "Open your authenticator app and enter the 6-digit code for SPECIALISE."
+    : outbox ? `Your 6-digit code is on this computer, not in your email. ${purpose === "verify" ? "Enter it to confirm your address." : "Enter it to finish signing in."}`
     : <>We sent a 6-digit code to <b className="auth-address">{challenge.sentTo}</b>. {purpose === "verify" ? "Enter it to confirm your address." : "Enter it to finish signing in."}</>;
   const problem = form.problem;
   const fieldError = problem && problem.code === "wrong_code" ? problem.text : undefined;
@@ -309,7 +310,7 @@ function Reset({ challenge: first, email, outbox, where, go, done }: {
   const [second, setSecond] = useState<string | null>(null);
   const form = useForm();
   const end = (code: string, text: string) => go({ kind: "ended", title: ENDED[code] ?? "This attempt has ended", text, from: "forgot" });
-  const again = useResend(challenge, setChallenge, end);
+  const again = useResend(challenge, setChallenge, end, outbox);
   const passwordBox = useRef<HTMLDivElement>(null);
   const submit = form.run(async () => {
     if (!/^\d{6}$/.test(code)) throw new Error("Enter all 6 digits of the code.");
@@ -329,7 +330,7 @@ function Reset({ challenge: first, email, outbox, where, go, done }: {
   }, "password");
   const problem = form.problem;
   return (
-    <Card title="Choose a new password" lead={<>If <b className="auth-address">{challenge.sentTo}</b> has an account, we sent it a code. Enter it with your new password.</>}>
+    <Card title="Choose a new password" lead={<>If <b className="auth-address">{challenge.sentTo}</b> has an account, {outbox ? "there's a code for it on this computer" : "we sent it a code"}. Enter it with your new password.</>}>
       {outbox && <p className="auth-notice">{where}</p>}
       <form className="auth-form" noValidate onSubmit={submit}>
         {/* Tells password managers which account the new password is for. */}

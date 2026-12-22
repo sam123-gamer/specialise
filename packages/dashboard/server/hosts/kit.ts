@@ -4,7 +4,8 @@ import { delimiter, join } from "node:path";
 import { commandEnvironment } from "@specialise/engine";
 import { z } from "zod";
 import { checkLimit } from "../rate-limit.ts";
-import type { DnsApi } from "./types.ts";
+import { PartialChange, type DnsApi } from "./types.ts";
+import type { DnsFields, DnsRecord } from "../../shared/types.ts";
 
 export interface Call {
   method?: string;
@@ -98,6 +99,45 @@ export function tokenFrom(output: string): string {
 export const relative = (name: string, zone: string, apex = "@"): string => (name === zone ? apex : name.endsWith(`.${zone}`) ? name.slice(0, -zone.length - 1) : name);
 export const absolute = (name: string, zone: string): string => (name === "" || name === "@" ? zone : name.endsWith(".") ? name.slice(0, -1) : name === zone || name.endsWith(`.${zone}`) ? name : `${name}.${zone}`);
 
+/** Whether two records can't both exist, so one has to go before the other is added. */
+export const clashes = (old: DnsFields, next: DnsFields): boolean =>
+  old.name === next.name && (old.type === "CNAME" || next.type === "CNAME" || (old.type === next.type && old.content === next.content));
+
+/**
+ * Swaps one record for another where the provider has no single call for it. Adds first, so the name is never
+ * left empty. Only when the two can't both exist does the old one go first, and it's put back if the add fails.
+ */
+export async function swap(old: DnsRecord, next: DnsFields, calls: { add(fields: DnsFields): Promise<DnsRecord>; remove(record: DnsRecord): Promise<void> }): Promise<DnsRecord> {
+  let made: DnsRecord;
+  try {
+    made = await calls.add(next);
+  } catch (error) {
+    if (!clashes(old, next)) throw error;
+    await calls.remove(old);
+    try {
+      return await calls.add(next);
+    } catch (again) {
+      const back = await calls.add(old).catch(() => null);
+      throw new PartialChange(back ? "restored" : "gone", back, again);
+    }
+  }
+  // A provider that updated the record in place hands back the same id.
+  if (made.id !== old.id) await calls.remove(old).catch((error: unknown) => { throw new PartialChange("both", made, error); });
+  return made;
+}
+
+/** Reads every page of a list. */
+export async function paged(who: string, page: (number: number) => Promise<{ rows: Record<string, unknown>[]; more: boolean }>): Promise<Record<string, unknown>[]> {
+  const all: Record<string, unknown>[] = [];
+  for (let number = 1; number <= 500; number += 1) {
+    const { rows, more } = await page(number);
+    all.push(...rows);
+    if (!more) return all;
+  }
+  // Writing from half a list could overwrite records, so give up instead.
+  throw new Error(`${who} has more records than can be read here. Use its own dashboard.`);
+}
+
 /**
  * Most DNS APIs that hold records as sets (one name and type, many values) are changed by reading the
  * set, changing a value and writing it back. This does that on top of three small calls.
@@ -108,7 +148,8 @@ export function bySets(sets: {
   remove(zone: { id: string; name: string }, name: string, type: string): Promise<void>;
 }): Pick<DnsApi, "records" | "add" | "edit" | "remove"> {
   const split = (type: string, value: string) => (type === "MX" ? { priority: Number(value.split(" ")[0]), content: value.split(" ").slice(1).join(" ") } : { content: value });
-  const join = (fields: { type: string; content: string; priority?: number | undefined }) => (fields.type === "MX" ? `${fields.priority ?? 10} ${fields.content}` : fields.content);
+  const join = (fields: { type: string; content: string; priority?: number | undefined }) =>
+    (fields.type === "MX" ? `${fields.priority ?? 10} ${fields.content}` : fields.type === "TXT" ? plainValue("TXT", fields.content) : fields.content);
   const id = (name: string, type: string, value: string) => `${type}|${name}|${value}`;
   const make = (name: string, type: string, ttl: number, value: string) => ({ id: id(name, type, value), type, name, ...split(type, value), ttl, proxiable: false, proxied: false });
   return {
@@ -124,8 +165,7 @@ export function bySets(sets: {
     async edit(zone, record, fields) {
       const [type, name, ...rest] = record.id.split("|");
       if (type !== fields.type || name !== fields.name) {
-        await this.remove(zone, record);
-        return this.add(zone, fields);
+        return swap(record, fields, { add: (next) => this.add(zone, next), remove: (old) => this.remove(zone, old) });
       }
       const set = (await sets.read(zone)).find((one) => one.name === name && one.type === type);
       const old = rest.join("|");
@@ -142,10 +182,24 @@ export function bySets(sets: {
   };
 }
 
+const TXT_CHUNKS = /^\s*"(?:[^"\\]|\\.)*"(?:\s*"(?:[^"\\]|\\.)*")*\s*$/s;
+/** One text value cut into pieces of at most 255 bytes, the most a single DNS string holds. */
+function pieces(text: string): string[] {
+  const all = [""];
+  let size = 0;
+  for (const char of text) {
+    const bytes = Buffer.byteLength(char);
+    if (size + bytes > 255) { all.push(""); size = 0; }
+    all[all.length - 1] += char;
+    size += bytes;
+  }
+  return all;
+}
+
 /** How a record's value is written in APIs that keep sets: names end in a dot and text is quoted. */
 export function wireValue(type: string, value: string): string {
   const dotted = (host: string) => (host.endsWith(".") ? host : `${host}.`);
-  if (type === "TXT") return /^".*"$/s.test(value) ? value : `"${value.replaceAll('"', '\\"')}"`;
+  if (type === "TXT") return pieces(plainValue(type, value)).map((piece) => `"${piece.replace(/["\\]/g, "\\$&")}"`).join(" ");
   if (type === "CNAME" || type === "NS") return dotted(value);
   if (type === "MX") {
     const [priority = "10", ...host] = value.split(" ");
@@ -154,7 +208,10 @@ export function wireValue(type: string, value: string): string {
   return value;
 }
 export function plainValue(type: string, value: string): string {
-  if (type === "TXT") return value.replace(/^"(.*)"$/s, "$1").replaceAll('\\"', '"');
+  if (type === "TXT") {
+    if (!TXT_CHUNKS.test(value)) return value;
+    return [...value.matchAll(/"((?:[^"\\]|\\.)*)"/gs)].map(([, inner = ""]) => inner.replace(/\\(["\\;])/g, "$1")).join("");
+  }
   if (type === "CNAME" || type === "NS") return value.replace(/\.$/, "");
   if (type === "MX") return value.replace(/\.$/, "");
   return value;

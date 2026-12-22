@@ -17,7 +17,7 @@ async function running(): Promise<Service> {
 export async function status(): Promise<void> {
   const service = await findService();
   if (!service) {
-    console.log("Service: not running. Run spc install, or start it with npm run dashboard.");
+    console.log("Service: not running. Open the SPECIALISE app, run specialise, or run spc install to keep it running.");
     process.exitCode = 1;
     return;
   }

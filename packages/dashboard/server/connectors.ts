@@ -1,6 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lookup } from "node:dns/promises";
-import { isIP } from "node:net";
+import { request as httpRequest, type IncomingMessage } from "node:http";
+import { request as httpsRequest } from "node:https";
+import { isIP, type LookupFunction } from "node:net";
+import { Readable } from "node:stream";
+import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 import { Client, SdkHttpError, StreamableHTTPClientTransport, UnauthorizedError } from "@modelcontextprotocol/client";
 import type { OAuthClientProvider } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -34,6 +38,8 @@ interface Live {
   problem?: string;
   signInUrl?: string;
   client?: Client;
+  /** Kept so a sign-in that expires while connected can be started again. */
+  auth?: { signIn: SignIn; transport: StreamableHTTPClientTransport };
   tools: Awaited<ReturnType<Client["listTools"]>>["tools"];
 }
 
@@ -62,10 +68,13 @@ export class LocalAddressError extends Error {
 
 /** Loopback, private, link-local, unique-local, CGNAT, unspecified, and IPv4 inside IPv6. */
 export function isPrivateIp(ip: string): boolean {
-  const lower = ip.toLowerCase().replace(/^\[|\]$/g, "").split("%")[0] ?? "";
-  const mapped = /^(?:::ffff:|::)(\d+\.\d+\.\d+\.\d+)$/.exec(lower);
+  let lower = ip.toLowerCase().replace(/^\[|\]$/g, "").split("%")[0] ?? "";
+  // One spelling per address. All of ::ffff:0:0/96 (IPv4 written as IPv6) is refused.
+  if (isIP(lower) === 6) lower = new URL(`http://[${lower}]/`).hostname.slice(1, -1);
+  if (lower.startsWith("::ffff:")) return true;
+  const mapped = /^::(\d+\.\d+\.\d+\.\d+)$/.exec(lower);
   if (mapped) return isPrivateIp(mapped[1] ?? "");
-  const hex = /^(?:::ffff:|64:ff9b::)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(lower);
+  const hex = /^(?:64:ff9b::|::)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(lower);
   if (hex) {
     const high = parseInt(hex[1] ?? "0", 16), low = parseInt(hex[2] ?? "0", 16);
     return isPrivateIp(`${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`);
@@ -79,31 +88,89 @@ export function isPrivateIp(ip: string): boolean {
   return true; // Not an address at all: refuse.
 }
 
+type Address = { address: string; family: number };
+
+/** Where a name points, refusing private addresses unless `allowPrivate`. A name that can't be looked up is refused. */
+async function publicAddresses(url: URL, allowPrivate: boolean): Promise<Address[]> {
+  const host = url.hostname.replace(/^\[|\]$/g, "");
+  const found: Address[] = isIP(host) ? [{ address: host, family: isIP(host) }] : await lookup(host, { all: true }).catch((cause: unknown) => {
+    throw new Error(`Couldn't look up ${url.hostname}. Check the address and your connection.`, { cause });
+  });
+  if (!allowPrivate && (found.length === 0 || found.some((one) => isPrivateIp(one.address)))) throw new LocalAddressError(url.hostname);
+  return found;
+}
+
 /**
  * The scheme rule, plus a look at where the name really points. Private addresses are refused over
  * https unless the user confirmed them. Plain http to localhost stays allowed for local tools.
+ * For addresses the user typed; what a service sends us goes through `guardedFetch`.
  */
 export async function vetAddress(address: string, allowLocal = false): Promise<string> {
   const href = checkAddress(address);
   const url = new URL(href);
-  if (allowLocal || (url.protocol === "http:" && isLocal(url))) return href;
-  const host = url.hostname.replace(/^\[|\]$/g, "");
-  const found = isIP(host) ? [{ address: host }] : await lookup(host, { all: true }).catch(() => []);
-  if (found.some((one) => isPrivateIp(one.address))) throw new LocalAddressError(url.hostname);
+  if (!allowLocal && !(url.protocol === "http:" && isLocal(url))) await publicAddresses(url, false);
   return href;
 }
 
-/** A fetch for the connection library that applies the same rule to every address it follows, redirects included. */
-function guardedFetch(allowLocal: boolean): typeof fetch {
+/** One request, connecting only to the addresses already checked, so the name can't change in between. */
+export async function send(url: URL, init: RequestInit, pinned: Address[] | null): Promise<Response> {
+  // `Request` works out the headers and bytes the way `fetch` would.
+  const wanted = new Request(url, init);
+  const body = wanted.body ? Buffer.from(await wanted.arrayBuffer()) : null;
+  const headers = { ...Object.fromEntries(wanted.headers), "accept-encoding": "identity", ...(body ? { "content-length": String(body.length) } : {}) };
+  const pin: LookupFunction = (_host, options, done) => {
+    const [first] = pinned ?? [];
+    if (options.all) done(null, pinned ?? []);
+    else done(null, first?.address ?? "", first?.family);
+  };
+  const answer = await new Promise<IncomingMessage>((resolve, reject) => {
+    const request = (url.protocol === "https:" ? httpsRequest : httpRequest)(url, {
+      method: wanted.method, headers, agent: false, ...(pinned ? { lookup: pin } : {}), ...(init.signal ? { signal: init.signal } : {}),
+    }, resolve);
+    request.on("error", reject);
+    request.end(body ?? undefined);
+  });
+  const status = answer.statusCode ?? 502;
+  const encoding = answer.headers["content-encoding"];
+  const unzip = encoding === "gzip" ? createGunzip() : encoding === "br" ? createBrotliDecompress() : encoding === "deflate" ? createInflate() : null;
+  if (unzip) answer.once("error", (error) => unzip.destroy(error));
+  const stream: Readable = unzip ? answer.pipe(unzip) : answer;
+  const empty = wanted.method === "HEAD" || status === 204 || status === 205 || status === 304;
+  if (empty) answer.resume();
+  const received = new Headers();
+  for (let n = 0; n < answer.rawHeaders.length; n += 2) received.append(answer.rawHeaders[n] ?? "", answer.rawHeaders[n + 1] ?? "");
+  return new Response(empty ? null : Readable.toWeb(stream) as ReadableStream<Uint8Array>, { status, headers: received });
+}
+
+/**
+ * A fetch for the connection library that checks every address it's sent to: redirects and sign-in
+ * details included. Localhost is reachable only if the connector itself is on localhost, and a confirmed
+ * private address only on the connector's own host.
+ */
+export function guardedFetch(configured: URL, allowLocal: boolean): typeof fetch {
   return async (input, init) => {
     let url = new URL(input instanceof Request ? input.url : String(input));
+    let next: RequestInit = { ...init };
     for (let hops = 0; hops < 5; hops += 1) {
-      await vetAddress(url.href, allowLocal);
-      const response = await fetch(url, { ...init, redirect: "manual" });
-      const next = response.headers.get("location");
-      if (response.status < 300 || response.status >= 400 || !next) return response;
+      const loopback = isLocal(url) && isLocal(configured);
+      if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) throw new Error("Use an https address.");
+      const confirmed = allowLocal && url.hostname === configured.hostname;
+      const addresses = loopback ? null : await publicAddresses(url, confirmed);
+      const response = await send(url, next, addresses);
+      const location = response.headers.get("location");
+      if (response.status < 300 || response.status >= 400 || !location) return response;
       void response.body?.cancel().catch(() => {});
-      url = new URL(next, url);
+      const to = new URL(location, url);
+      const method = (next.method ?? "GET").toUpperCase();
+      if (response.status === 303 && method !== "HEAD") next = { ...next, method: "GET", body: null };
+      if (to.origin !== url.origin) {
+        // A body can carry a sign-in code or refresh token, so it never follows to another site.
+        if (next.body) throw new Error(`${url.hostname} tried to send a request on to ${to.hostname}. That isn't allowed.`);
+        const headers = new Headers(next.headers);
+        for (const name of ["authorization", "cookie", "proxy-authorization", "mcp-session-id"]) headers.delete(name);
+        next = { ...next, headers };
+      }
+      url = to;
     }
     throw new Error("Too many redirects.");
   };
@@ -121,7 +188,10 @@ class SignIn implements OAuthClientProvider {
   readonly #secrets: Secrets;
   readonly #save: (secrets: Secrets) => Promise<void>;
 
-  constructor(redirectUrl: string, secrets: Secrets, save: (secrets: Secrets) => Promise<void>) {
+  readonly #localOk: boolean;
+
+  constructor(redirectUrl: string, secrets: Secrets, save: (secrets: Secrets) => Promise<void>, localOk: boolean) {
+    this.#localOk = localOk;
     this.redirectUrl = redirectUrl;
     this.#secrets = secrets;
     this.#save = save;
@@ -148,7 +218,9 @@ class SignIn implements OAuthClientProvider {
   }
   redirectToAuthorization(url: URL) {
     // The address comes from the service, so make sure it's a web page before anyone opens it.
-    this.url = checkAddress(url.href);
+    const page = checkAddress(url.href);
+    if (isLocal(url) && !this.#localOk) throw new Error("This service sent a sign-in page on your own computer. That isn't allowed.");
+    this.url = page;
   }
   saveCodeVerifier(verifier: string) { this.#verifier = verifier; }
   codeVerifier() { return this.#verifier; }
@@ -276,8 +348,8 @@ export class Connectors {
       if (saved.kind === "command") {
         transport = new StdioClientTransport({ command: saved.command, args: saved.args, env: { ...commandEnvironment(), ...secrets.env }, stderr: "ignore" });
       } else {
-        if (!secrets.token) signIn = new SignIn(this.#redirectUrl(), secrets, (next) => this.#keys.set(`connector-${id}`, JSON.stringify(next)));
-        const fetch = guardedFetch(saved.allowLocal === true);
+        if (!secrets.token) signIn = new SignIn(this.#redirectUrl(), secrets, (next) => this.#keys.set(`connector-${id}`, JSON.stringify(next)), isLocal(new URL(saved.url)));
+        const fetch = guardedFetch(new URL(saved.url), saved.allowLocal === true);
         transport = new StreamableHTTPClientTransport(new URL(saved.url), secrets.token
           ? { fetch, requestInit: { headers: { authorization: `Bearer ${secrets.token}` } } }
           : { fetch, authProvider: signIn as SignIn });
@@ -290,7 +362,7 @@ export class Connectors {
         Object.assign(live, { state: "failed", problem: `${saved.name} closed the connection.`, tools: [] });
         this.#changed();
       };
-      Object.assign(live, { state: "ready", client, tools });
+      Object.assign(live, { state: "ready", client, tools, ...(signIn && transport instanceof StreamableHTTPClientTransport ? { auth: { signIn, transport } } : {}) });
       this.#checkDescriptions(saved, live);
     } catch (error) {
       void client.close().catch(() => {});
@@ -309,6 +381,20 @@ export class Connectors {
             : messageOf(error).slice(0, 300),
         });
       }
+    }
+    this.#changed();
+  }
+
+  /** The service stopped accepting the sign-in, so the page offers to sign in again. */
+  #needsSignIn({ id, name }: SavedConnector): void {
+    const live = this.#live.get(id);
+    if (!live) return;
+    const { signIn, transport } = live.auth ?? {};
+    if (signIn?.url && transport) {
+      this.#signIns.set(signIn.expected, { id, transport });
+      Object.assign(live, { state: "sign-in", signInUrl: signIn.url, problem: `Sign in to ${name} again.`, tools: [] });
+    } else {
+      Object.assign(live, { state: "failed", problem: `${name} didn't accept the key or sign-in. Connect it again.`, tools: [] });
     }
     this.#changed();
   }
@@ -368,7 +454,10 @@ export class Connectors {
             }
             const result = await client.callTool(
               { name: tool.name, arguments: (input ?? {}) as Record<string, unknown> }, { signal, timeout: CALL_MS },
-            );
+            ).catch((error: unknown) => {
+              if (error instanceof UnauthorizedError || (error instanceof SdkHttpError && error.status === 401)) this.#needsSignIn(saved);
+              throw error;
+            });
             const text = ((result.content ?? []) as { type: string; text?: string }[])
               .map((part) => (part.type === "text" ? part.text ?? "" : `[${part.type} left out]`)).join("\n")
               || (result.structuredContent ? JSON.stringify(result.structuredContent) : "(no output)");

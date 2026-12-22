@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import type { Deployment } from "../../../shared/types.ts";
 import { call, type Output } from "../api.ts";
 import { Icon } from "../icons.tsx";
-import { Ago, Button, Choice, Dialog, Empty, External, Lamp, Link, Output as Code, Page, TextField, Waiting, type Tone } from "../parts.tsx";
+import { Ago, Button, Choice, Dialog, Empty, External, Lamp, Link, Output as Code, Page, TextField, Waiting, type Tone, useConfirm } from "../parts.tsx";
 import { attempt, messageOf, toast, useApp, useQuery } from "../state.ts";
 import { ConnectIntro } from "./Domains.tsx";
 
@@ -278,6 +278,7 @@ function Variables({ project, variables, reload }: { project: string; variables:
   const [key, setKey] = useState("");
   const [value, setValue] = useState("");
   const [targets, setTargets] = useState<readonly (typeof TARGETS)[number][]>(["production", "preview"]);
+  const { ask, dialog } = useConfirm();
   const save = () => attempt(async () => {
     await call("setVariable", { project, key, value, targets: [...targets] });
     setKey("");
@@ -289,8 +290,13 @@ function Variables({ project, variables, reload }: { project: string; variables:
       <h2>Variables</h2>
       <p className="quiet-text">Only names are shown here. The values stay at Vercel.</p>
       {variables.length > 0 && <ul className="rows">{variables.map(({ id, key: name, targets: where }) => (
-        <li key={id} className="row variable"><code>{name}</code><span>{where.join(", ")}</span><span className="actions"><Button className="button quiet remove" aria-label={`Remove ${name}`} onClick={() => attempt(async () => { await call("removeVariable", { project, id }); reload(); }, `Removed ${name}`)}>Remove</Button></span></li>
+        <li key={id} className="row variable"><code>{name}</code><span>{where.join(", ")}</span><span className="actions"><Button className="button quiet remove" aria-label={`Remove ${name}`} onClick={() => ask({
+          title: `Remove ${name}?`, verb: "Remove variable",
+          body: <>This deletes <code>{name}</code> from this project at Vercel. SPECIALISE can't show or restore its value, so it can't be undone here.</>,
+          run: () => attempt(async () => { await call("removeVariable", { project, id }); reload(); }, `Removed ${name}`),
+        })}>Remove</Button></span></li>
       ))}</ul>}
+      {dialog}
       <form className="inline-form boxed set-up" onSubmit={(event) => { event.preventDefault(); void save(); }}>
         <TextField label="Name" value={key} onChange={setKey} placeholder="DATABASE_URL" />
         <TextField label="Value" secret value={value} onChange={setValue} />

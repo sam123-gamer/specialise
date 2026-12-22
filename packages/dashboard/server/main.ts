@@ -12,7 +12,7 @@ import { secureFolder } from "./cli-bridge.ts";
 
 const { values } = parseArgs({
   options: {
-    port: { type: "string", default: "4174" },
+    port: { type: "string", default: "10467" },
     data: { type: "string", default: join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "specialise") },
     "no-open": { type: "boolean" },
   },
@@ -38,7 +38,7 @@ const app = await startApp({
   database: join(values.data, "specialise.db"), keys: keyStore(), settings: await loadSettings(path), settingsPath: path,
   port, secret, web,
 }).catch((error: NodeJS.ErrnoException) => {
-  console.error(error.code === "EADDRINUSE" ? `Port ${port} is in use, perhaps by another copy of SPECIALISE. Close it, or add --port 4180.` : error);
+  console.error(error.code === "EADDRINUSE" ? `Port ${port} is in use, perhaps by another copy of SPECIALISE. Close it, or add --port 10468.` : error);
   process.exit(1);
 });
 

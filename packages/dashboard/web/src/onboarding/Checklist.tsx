@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ask, call } from "../api.ts";
 import { Icon } from "../icons.tsx";
 import { Button, Link } from "../parts.tsx";
-import { useApp, useQuery } from "../state.ts";
+import { attempt, useApp, useQuery } from "../state.ts";
 import "../styles/onboarding.css";
 
 interface Item { id: string; title: string; hint: string; to: string; done: boolean }
@@ -61,5 +61,5 @@ export function Checklist() {
 
 /** For the settings page: starts setup again from the top. */
 export function RunSetupAgain() {
-  return <Button onClick={async () => { await call("saveOnboarding", { done: false, step: "welcome", answers: {} }); location.reload(); }}>Run setup again</Button>;
+  return <Button onClick={() => attempt(async () => { await call("saveOnboarding", { done: false, step: "welcome", answers: {} }); location.reload(); })}>Run setup again</Button>;
 }

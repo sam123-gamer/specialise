@@ -233,6 +233,31 @@ test("a sign-in page that isn't https is never offered", async (t) => {
   assert.equal(info?.state, "failed");
 });
 
+test("a sign-in that stops being accepted during a tool call brings back the sign-in button", async (t) => {
+  let revoked = false;
+  const service = await fakeService(t, (asked, base) => {
+    const { url, headers, json } = asked;
+    if (url.pathname.startsWith("/.well-known/oauth-protected-resource")) return { body: { resource: `${base}/mcp`, authorization_servers: [base] } };
+    if (url.pathname.startsWith("/.well-known/")) {
+      return { body: { issuer: base, authorization_endpoint: `${base}/authorize`, token_endpoint: `${base}/token`, registration_endpoint: `${base}/register`, response_types_supported: ["code"], code_challenge_methods_supported: ["S256"] } };
+    }
+    if (url.pathname === "/register") return { status: 201, body: { ...json(), client_id: "client-1" } };
+    if (url.pathname === "/token") return { body: { access_token: "at-1", token_type: "bearer" } };
+    if (revoked || headers.authorization !== "Bearer at-1") return { status: 401, headers: { "www-authenticate": `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource/mcp"` }, body: {} };
+    return mcpAnswer(asked);
+  });
+  const list = connectors(t);
+  await list.add({ kind: "http", name: "Board", url: `${service.url}/mcp` });
+  await list.finishSignIn(new URLSearchParams({ state: new URL(list.list()[0]!.signInUrl!).searchParams.get("state")!, code: "good" }));
+  const tool = list.tools()[0]!;
+  revoked = true;
+  await assert.rejects((await tool.prepare({}, {} as never)).execute("", AbortSignal.timeout(5000)));
+  const [info] = list.list();
+  assert.equal(info?.state, "sign-in");
+  assert.ok(info?.signInUrl);
+  assert.equal(list.tools().length, 0);
+});
+
 // Coding agents --------------------------------------------------------------
 
 test("an ACP agent runs through the real adapter and a denied action fails", async (t) => {

@@ -1,5 +1,6 @@
 /** Small pieces used on every page. */
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type AnchorHTMLAttributes, type ButtonHTMLAttributes, type MouseEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { Chat } from "../../shared/types.ts";
 import { keepPlace } from "./focus.ts";
 import { go } from "./state.ts";
@@ -119,7 +120,7 @@ export function Dialog({ title, onClose, children, wide, className = "" }: { tit
     };
   }, [opener]);
   return (
-    <dialog ref={ref} aria-labelledby={id} className={`${wide ? "wide" : ""} ${className}`.trim()} onCancel={(event) => { event.preventDefault(); onClose(); }}
+    <dialog ref={ref} aria-labelledby={id} className={`${wide ? "wide" : ""} ${className}`.trim()} onCancel={(event) => { if (event.target !== event.currentTarget) return; event.preventDefault(); onClose(); }}
       onMouseDown={(event) => { if (event.target === ref.current) onClose(); }}>
       <div className="dialog-body">
         <header><h2 id={id}>{title}</h2><Button kind="quiet" onClick={onClose}>Close</Button></header>
@@ -127,6 +128,24 @@ export function Dialog({ title, onClose, children, wide, className = "" }: { tit
       </div>
     </dialog>
   );
+}
+
+export interface Confirmation { title: string; body: ReactNode; verb: string; run(): unknown }
+
+/** Asks before something that can't be taken back. Call `ask`, and render `dialog` anywhere. */
+export function useConfirm() {
+  const [asking, ask] = useState<Confirmation | null>(null);
+  const close = () => ask(null);
+  // Drawn on the body, so the styles around the button that asked don't reach into it.
+  const dialog = asking && createPortal(
+    <Dialog title={asking.title} onClose={close}>
+      <p>{asking.body}</p>
+      <div className="actions">
+        <Button kind="danger" onClick={async () => { await asking.run(); close(); }}>{asking.verb}</Button>
+        <Button kind="quiet" data-first onClick={close}>Cancel</Button>
+      </div>
+    </Dialog>, document.body);
+  return { ask, dialog };
 }
 
 /** Added and removed lines. The signs stay, so it reads without colour. */

@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 export const dataFolder = (): string => join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "specialise");
 
-export const NOT_RUNNING = "The SPECIALISE service isn't running. Run spc install, or start it with npm run dashboard.";
+export const NOT_RUNNING = "The SPECIALISE service isn't running. Open the SPECIALISE app, or run `specialise` in a terminal.";
 
 export interface Service {
   port: number;

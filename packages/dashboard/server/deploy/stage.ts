@@ -9,6 +9,12 @@ const MAX_BYTES = 500 * 1024 * 1024;
 /** Never uploaded. Dot files are skipped too, except `.well-known`. */
 const SKIPPED = new Set(["node_modules"]);
 
+/** Host settings files. Some name commands the host's tool runs, so none are copied next to built files. */
+const HOST_CONFIG = /^(wrangler\.(toml|jsonc?)|netlify\.toml|vercel\.json)$/i;
+/** Files that hold secrets, checked here as well as by the engine. Matters most when the whole project is the output. */
+const SECRET_NAME = /^(secrets\..*|.*secret.*\.json|.*-adminsdk-.*\.json|env\..*|\.env.*|.*\.(pem|key|p12|sql|db)|.*\.sqlite.*|id_rsa.*|credentials.*\.json|\.npmrc|\.netrc)$/i;
+const secretFile = (path: string): boolean => SECRET_NAME.test(path.slice(path.lastIndexOf("/") + 1)) || /(^|\/)config\/secrets\.yml$/i.test(path);
+
 /** The real path of a folder inside the project. Refuses anything that leads outside it. */
 export async function inside(folder: string, output: string): Promise<string> {
   const root = await realpath(folder);
@@ -38,7 +44,8 @@ export async function stageOutput(from: string, into?: { dir: string; under: str
     for (const entry of await readdir(join(from, at), { withFileTypes: true })) {
       const path = at ? `${at}/${entry.name}` : entry.name;
       if (SKIPPED.has(entry.name)) continue;
-      if (isSensitive(path)) { left.push(path); continue; }
+      if (isSensitive(path) || (!entry.isDirectory() && secretFile(path))) { left.push(path); continue; }
+      if (HOST_CONFIG.test(entry.name)) continue;
       if (entry.name.startsWith(".") && entry.name !== ".well-known") continue;
       if (entry.isDirectory()) await walk(path);
       else if (entry.isFile()) {

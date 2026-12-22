@@ -26,6 +26,7 @@ export function Rules() {
   const save = (rules: Rule[], done: string) => attempt(() => call("saveRules", { rules }), done);
   return (
     <Page title="Rules" lead="What agents may do alone, what they must ask about, and what they may never do. Changes apply at once.">
+      <p className="quiet-text">Connected agents such as Codex, Gemini CLI, GitHub Copilot, Cursor and goose keep their own permission settings and may not ask before acting, so these rules may not cover them.</p>
       <section className="memo card">
         <h2>Shell access</h2>
         <p>Applies to new commands in Workbench, chat terminals and the built-in dashboard agent. External agents, direct file tools, local services and the standalone CLI keep their own permissions.</p>

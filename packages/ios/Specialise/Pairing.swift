@@ -19,7 +19,7 @@ struct Connection: Codable, Equatable {
   func api(_ method: String) -> URL { base.appending(path: kind == .local ? "api/\(method)" : "phone/api/\(method)") }
   var live: URL { base.appending(path: kind == .local ? "api/live" : "phone/live") }
 
-  /// The link SPECIALISE prints on the Mac, like http://127.0.0.1:4174/#key=…
+  /// The link SPECIALISE prints on the Mac, like http://127.0.0.1:10467/#key=…
   static func local(_ text: String) -> Connection? {
     guard let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)), let scheme = url.scheme?.lowercased(),
           scheme == "http" || scheme == "https", let host = url.host, let fragment = url.fragment else { return nil }

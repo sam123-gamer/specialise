@@ -31,6 +31,41 @@ function signalGroup(pid: number, signal: NodeJS.Signals | 0): boolean {
   }
 }
 
+/** Commands still running. They're in their own groups, so they would outlive this process. */
+const running = new Set<number>();
+const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+
+function killRunning(): void {
+  for (const pid of running) signalGroup(pid, "SIGKILL");
+}
+
+function onStopSignal(signal: NodeJS.Signals): void {
+  killRunning();
+  unhook();
+  // Listening replaced the default of exiting, so do that unless something else is listening.
+  if (process.listenerCount(signal) === 0) process.kill(process.pid, signal);
+}
+
+function unhook(): void {
+  process.off("exit", killRunning);
+  for (const signal of STOP_SIGNALS) process.off(signal, onStopSignal);
+}
+
+function track(pid: number): void {
+  if (running.size === 0) {
+    unhook();
+    process.on("exit", killRunning);
+    // First in line, so listeners that remove themselves are still counted.
+    for (const signal of STOP_SIGNALS) process.prependListener(signal, onStopSignal);
+  }
+  running.add(pid);
+}
+
+function untrack(pid: number): void {
+  running.delete(pid);
+  if (running.size === 0) unhook();
+}
+
 async function endGroup(pid: number): Promise<void> {
   if (!signalGroup(pid, "SIGTERM")) return;
   const deadline = Date.now() + GRACE_MS;
@@ -65,6 +100,7 @@ async function run(command: string, cwd: string, timeoutMs: number, signal: Abor
   closed.catch(() => {});
   await once(child, "spawn");
   const pid = child.pid as number;
+  track(pid);
 
   let timedOut = false;
   const stop = () => void endGroup(pid);
@@ -80,6 +116,7 @@ async function run(command: string, cwd: string, timeoutMs: number, signal: Abor
     await endGroup(pid);
     await closed;
   } finally {
+    untrack(pid);
     clearTimeout(timer);
     signal.removeEventListener("abort", stop);
   }

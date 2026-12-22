@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
-import { Connectors, isPrivateIp, LocalAddressError, vetAddress } from "../server/connectors.ts";
+import { Connectors, guardedFetch, isPrivateIp, LocalAddressError, send, vetAddress } from "../server/connectors.ts";
 import { Dns } from "../server/dns.ts";
 import { Services } from "../server/services.ts";
 import { fakeService, FakeKeys } from "./helpers.ts";
 import { Store } from "../server/store.ts";
 
 test("private, link-local, loopback, unique-local, CGNAT and mapped addresses are refused", () => {
-  for (const ip of ["10.0.0.1", "192.168.1.5", "172.16.0.1", "169.254.169.254", "127.0.0.1", "0.0.0.0", "100.64.0.1", "::1", "fe80::1", "fd00::1", "fc00::2", "::ffff:169.254.169.254", "::ffff:a9fe:a9fe"]) {
+  for (const ip of ["10.0.0.1", "192.168.1.5", "172.16.0.1", "169.254.169.254", "127.0.0.1", "0.0.0.0", "100.64.0.1", "::1", "fe80::1", "fd00::1", "fc00::2", "::ffff:169.254.169.254", "::ffff:a9fe:a9fe", "::ffff:8.8.8.8", "0:0:0:0:0:ffff:7f00:1"]) {
     assert.equal(isPrivateIp(ip), true, ip);
   }
   for (const ip of ["8.8.8.8", "93.184.216.34", "2606:4700::1111"]) assert.equal(isPrivateIp(ip), false, ip);
@@ -79,4 +79,42 @@ test("two applies on one zone never both run", async (t) => {
   const results = await Promise.allSettled([dns.apply(zone, ids), dns.apply(zone, ids)]);
   assert.deepEqual(results.map(({ status }) => status), ["fulfilled", "rejected"]);
   assert.equal(batches, 1);
+});
+
+test("a name that can't be looked up is refused", async () => {
+  await assert.rejects(vetAddress("https://nothing-here.invalid/mcp"), /Couldn't look up/);
+});
+
+test("a remote connector can't reach this computer, even when its own address was confirmed", async (t) => {
+  const inside = await fakeService(t, () => ({ body: {} }));
+  const port = new URL(inside.url).port;
+  for (const allowLocal of [false, true]) {
+    const remote = guardedFetch(new URL("https://mcp.example.com/mcp"), allowLocal);
+    await assert.rejects(remote(`${inside.url}/.well-known/oauth-authorization-server`), /https/);
+    await assert.rejects(remote(`http://localhost:${port}/`), /https/);
+    await assert.rejects(remote(`https://127.0.0.1:${port}/`), LocalAddressError);
+    await assert.rejects(remote(`https://[::ffff:127.0.0.1]:${port}/`), LocalAddressError);
+  }
+  assert.equal(inside.asked.length, 0);
+});
+
+test("a redirect to another origin loses the sign-in, and never carries a body", async (t) => {
+  const other = await fakeService(t, () => ({ body: { ok: true } }));
+  const first = await fakeService(t, ({ url }) => (url.pathname === "/end" ? { body: {} }
+    : { status: 307, headers: { location: url.pathname === "/same" ? "/end" : `${other.url}/taken` }, body: {} }));
+  const local = guardedFetch(new URL(first.url), false);
+  const headers = { authorization: "Bearer secret", cookie: "a=1", "x-kept": "yes" };
+  assert.deepEqual(await (await local(`${first.url}/away`, { headers })).json(), { ok: true });
+  assert.deepEqual([other.asked[0]?.headers.authorization, other.asked[0]?.headers.cookie, other.asked[0]?.headers["x-kept"]], [undefined, undefined, "yes"]);
+  await assert.rejects(local(`${first.url}/away`, { method: "POST", body: new URLSearchParams({ refresh_token: "r" }) }), /isn't allowed/);
+  assert.equal(other.asked.length, 1);
+  await local(`${first.url}/same`, { headers });
+  assert.equal(first.asked.at(-1)?.headers.authorization, "Bearer secret", "kept on the same origin");
+});
+
+test("a request goes to the address that was checked, whatever the name says now", async (t) => {
+  const service = await fakeService(t, ({ headers }) => ({ body: { host: headers.host } }));
+  const { port } = new URL(service.url);
+  const answer = await send(new URL(`http://pinned.invalid:${port}/`), {}, [{ address: "127.0.0.1", family: 4 }]);
+  assert.deepEqual(await answer.json(), { host: `pinned.invalid:${port}` });
 });

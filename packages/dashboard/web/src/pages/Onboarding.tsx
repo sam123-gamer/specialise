@@ -8,7 +8,7 @@ import { Auto } from "../onboarding/Auto.tsx";
 import { recommend, type Recommendation } from "../onboarding/recommend.ts";
 import { Button, folderName, gigabytes } from "../parts.tsx";
 import { setPrefs, usePrefs } from "../prefs.ts";
-import { attempt, hear, messageOf, useQuery } from "../state.ts";
+import { attempt, openLater, hear, messageOf, useQuery } from "../state.ts";
 import "../styles/onboarding.css";
 
 const STEPS = ["welcome", "uses", "scan", "signin", "model", "safety", "look", "done"] as const;
@@ -272,18 +272,27 @@ function Scan({ scan, signIns, selected, onSelect }: { scan: ReturnType<typeof u
 function SignInStep({ signIns, wantsHosting }: { signIns: ReturnType<typeof useAsk<SignIn[]>>; wantsHosting: boolean }) {
   const [tick, setTick] = useState(0);
   const hosts = useAsk<HostProvider[]>("hosts", tick);
-  const [started, setStarted] = useState<Record<string, string>>({});
+  const [started, setStarted] = useState<Record<string, { text: string; url?: string }>>({});
   // After starting a sign-in, look again every few seconds until it lands.
   useEffect(() => {
     if (Object.keys(started).length === 0) return;
     const timer = setInterval(() => { signIns.reload(); setTick((n) => n + 1); }, 3000);
     return () => clearInterval(timer);
   }, [started]); // eslint-disable-line react-hooks/exhaustive-deps
-  const begin = (id: string, run: () => Promise<unknown>) => attempt(async () => {
-    const result = await run() as { command?: string; url?: string; state?: string; code?: string };
-    if (result.url && result.state !== "connected") window.open(result.url, "_blank", "noopener,noreferrer");
-    setStarted((old) => ({ ...old, [id]: result.command ?? result.url ?? "Finish in the window that opened." }));
-  });
+  const begin = async (id: string, browser: boolean, run: () => Promise<unknown>) => {
+    const tab = browser ? openLater() : null; // Before the await, or the browser blocks it.
+    const worked = await attempt(async () => {
+      const result = await run() as { command?: string; url?: string; state?: string; code?: string };
+      const url = result.state === "connected" ? undefined : result.url;
+      if (url) tab?.show(url); else tab?.close();
+      setStarted((old) => ({ ...old, [id]: url ? { text: "", url } : { text: result.command ?? "Finish in the window that opened." } }));
+    });
+    if (!worked) tab?.close();
+  };
+  const waiting = (id: string, name: string) => {
+    const one = started[id];
+    return one && <small className="wait" role="status">Waiting for you to finish. {one.url ? <a href={one.url} target="_blank" rel="noopener noreferrer">Open the {name} sign-in page</a> : one.text}</small>;
+  };
   const models = (signIns.data ?? []).filter(({ how }) => how !== "none");
   const agentCards = (
     <section aria-label="Agents and models">
@@ -297,9 +306,9 @@ function SignInStep({ signIns, wantsHosting }: { signIns: ReturnType<typeof useA
             <div><b>{s.name}</b><small>{s.signedIn ? `Signed in${s.account ? ` as ${s.account}` : ""}` : s.installed || s.kind === "models" ? s.help : `Not installed. ${s.help}`}</small>
               <small className="pays">Who pays: {s.billing}</small>
               {!s.signedIn && s.command && <code>{s.command}</code>}
-              {started[s.id] && !s.signedIn && <small className="wait" role="status">Waiting for you to finish. {started[s.id]}</small>}</div>
+              {!s.signedIn && waiting(s.id, s.name)}</div>
             {s.signedIn ? <span className="ok"><i className="pip good" aria-hidden="true" /> Signed in</span>
-              : <Button disabled={!s.installed && s.kind === "agent"} onClick={() => begin(s.id, () => call("startSignIn", { id: s.id }))}>Sign in</Button>}
+              : <Button disabled={!s.installed && s.kind === "agent"} onClick={() => begin(s.id, s.how === "oauth", () => call("startSignIn", { id: s.id }))}>Sign in</Button>}
           </li>
         ))}
       </ul>
@@ -315,10 +324,10 @@ function SignInStep({ signIns, wantsHosting }: { signIns: ReturnType<typeof useA
           <li key={h.id} className="ob-card-row">
             <div><b>{h.name}</b><small>{h.connected ? `Connected${h.account ? ` as ${h.account}` : ""}` : h.why}</small>
               <small className="pays">Who pays: you, to {h.name}, for what you deploy. Connecting is free.</small>
-              {started[h.id] && !h.connected && <small className="wait" role="status">Waiting for you to finish. {started[h.id]}</small>}</div>
+              {!h.connected && waiting(h.id, h.name)}</div>
             {h.connected ? <span className="ok"><i className="pip good" aria-hidden="true" /> Connected</span>
               : h.signIn === "token" ? <span className="note">Needs a token. Do it on Connections.</span>
-              : <Button onClick={() => begin(h.id, () => ask("connectHost", { id: h.id }))}>Sign in</Button>}
+              : <Button onClick={() => begin(h.id, h.signIn === "oauth", () => ask("connectHost", { id: h.id }))}>Sign in</Button>}
           </li>
         ))}
       </ul>

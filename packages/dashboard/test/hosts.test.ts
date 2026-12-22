@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { Dns } from "../server/dns.ts";
 import { Hosts } from "../server/hosts.ts";
+import { DNS } from "../server/hosts/dns.ts";
+import { bySets, plainValue, wireValue } from "../server/hosts/kit.ts";
 import { Services } from "../server/services.ts";
 import { Store } from "../server/store.ts";
 import { FakeKeys, fakeService, folder } from "./helpers.ts";
@@ -160,4 +162,103 @@ test("a record changed elsewhere stops the whole draft before anything is writte
   first.value = "192.0.2.99";
   await assert.rejects(dns.apply(zone, draft.map(({ id }) => id)), /changed somewhere else/);
   assert.equal(netlify.records.length, 1);
+});
+
+/** A Netlify stand-in with a CNAME, which has to go before anything can replace it. `refuse` turns adds away. */
+async function cnameStandIn(t: Parameters<typeof fakeService>[0], refuse: (content: string) => boolean) {
+  const records = [{ id: "c1", type: "CNAME", hostname: "www.example.com", value: "old.example.net", ttl: 3600 }];
+  let next = 0;
+  const service = await fakeService(t, ({ method, url, json }) => {
+    if (url.pathname === "/user") return { body: { email: "me@example.com" } };
+    if (url.pathname === "/dns_zones") return { body: [{ id: "z1", name: "example.com", account_name: "Me" }] };
+    if (method === "POST") {
+      const body = json();
+      if (refuse(body.value) || records.some((one) => one.hostname === body.hostname)) return { status: 422, body: { message: "refused" } };
+      const made = { id: `n${++next}`, ...body };
+      records.push(made);
+      return { status: 201, body: made };
+    }
+    if (method === "DELETE") {
+      records.splice(records.findIndex(({ id }) => url.pathname.endsWith(`/${id}`)), 1);
+      return { status: 204 };
+    }
+    return { body: records };
+  });
+  return { ...service, records };
+}
+
+async function changeCname(t: Parameters<typeof fakeService>[0], refuse: (content: string) => boolean) {
+  const netlify = await cnameStandIn(t, refuse);
+  const made = setup({ netlify: netlify.url });
+  await made.hosts.connect("netlify", "nfp_token_value_1234");
+  const zone = (await made.hosts.zones()).zones[0]!;
+  const draft = await made.dns.add(zone, [{ kind: "edit", recordId: "c1", fields: { type: "CNAME", name: "www", content: "new.example.net", ttl: 3600, proxied: false } }], null);
+  const error = await made.dns.apply(zone, draft.map(({ id }) => id)).then(() => null, (cause: Error) => cause.message);
+  return { ...made, netlify, zone, error };
+}
+
+test("a Netlify change that fails after the delete puts the old record back and says so", async (t) => {
+  const { netlify, dns, zone, error } = await changeCname(t, (content) => content === "new.example.net");
+  assert.match(error ?? "", /deleted and then put back/);
+  assert.doesNotMatch(error ?? "", /Nothing was applied/);
+  assert.deepEqual(netlify.records.map(({ value }) => value), ["old.example.net"]);
+  const [left] = dns.draft(zone.id);
+  assert.equal(left?.kind === "edit" && left.before.id, netlify.records[0]?.id, "the draft follows the new id, so it can be retried");
+});
+
+test("a record that can't be put back is in the history, and the draft offers to add the new one", async (t) => {
+  const { netlify, dns, zone, error } = await changeCname(t, () => true);
+  assert.match(error ?? "", /couldn't be put back/);
+  assert.doesNotMatch(error ?? "", /Nothing was applied/);
+  assert.equal(netlify.records.length, 0);
+  assert.deepEqual(dns.applied()[0]?.changes.map(({ kind }) => kind), ["delete"]);
+  assert.deepEqual(dns.draft(zone.id).map(({ kind }) => kind), ["add"]);
+});
+
+test("a delete made to clear the way for a new record is undone when the add fails", async (t) => {
+  const netlify = await cnameStandIn(t, (content) => content === "192.0.2.7");
+  const { hosts, dns } = setup({ netlify: netlify.url });
+  await hosts.connect("netlify", "nfp_token_value_1234");
+  const zone = (await hosts.zones()).zones[0]!;
+  const draft = await dns.add(zone, [{ kind: "delete", recordId: "c1" }, { kind: "add", fields: { type: "A", name: "www", content: "192.0.2.7", ttl: 3600, proxied: false } }], null);
+  await assert.rejects(dns.apply(zone, draft.map(({ id }) => id)), /deleted and then put back/);
+  assert.deepEqual(netlify.records.map(({ value }) => value), ["old.example.net"]);
+  assert.equal(dns.applied().length, 0);
+  assert.equal(dns.draft(zone.id).length, 2);
+});
+
+test("a renamed set record is added before the old one is removed", async () => {
+  const sets = new Map([["a.example.com TXT", ["one"]]]);
+  const order: string[] = [];
+  const api = bySets({
+    read: async () => [...sets].map(([key, values]) => ({ name: key.split(" ")[0]!, type: "TXT", ttl: 3600, values })),
+    write: async (_zone, name, type, _ttl, values) => { order.push(`write ${name}`); sets.set(`${name} ${type}`, values); },
+    remove: async (_zone, name, type) => { order.push(`remove ${name}`); sets.delete(`${name} ${type}`); },
+  });
+  const zone = { id: "z", name: "example.com" };
+  const [record] = await api.records(zone);
+  await api.edit(zone, record!, { type: "TXT", name: "b.example.com", content: "one", ttl: 3600, proxied: false });
+  assert.deepEqual(order, ["write b.example.com", "remove a.example.com"]);
+});
+
+test("Hetzner reads every page, so adding a TXT keeps the ones past the first hundred", async (t) => {
+  const many = Array.from({ length: 100 }, (_, n) => ({ name: `h${n}`, type: "A", ttl: 3600, records: [{ value: "192.0.2.1" }] }));
+  const spf = { name: "@", type: "TXT", ttl: 3600, records: [{ value: '"v=spf1 -all"' }] };
+  const hetzner = await fakeService(t, ({ method, url }) => {
+    if (method === "POST") return { body: {} };
+    const second = url.searchParams.get("page") === "2";
+    return { body: { rrsets: second ? [spf] : many, meta: { pagination: { next_page: second ? null : 2 } } } };
+  });
+  const api = DNS.hetzner!({ secret: "t", base: hetzner.url });
+  await api.add({ id: "1", name: "example.com" }, { type: "TXT", name: "example.com", content: "verify=1", ttl: 3600, proxied: false });
+  assert.deepEqual(hetzner.asked.at(-1)?.json().records, [{ value: '"v=spf1 -all"' }, { value: '"verify=1"' }]);
+});
+
+test("a long TXT value in several strings survives being read and written again", () => {
+  const key = `v=DKIM1; k=rsa; p=${"A".repeat(400)}`;
+  const wire = `"${key.slice(0, 255)}" "${key.slice(255)}"`;
+  assert.equal(plainValue("TXT", wire), key);
+  assert.equal(wireValue("TXT", key), wire);
+  assert.equal(wireValue("TXT", wire), wire);
+  assert.equal(plainValue("TXT", wireValue("TXT", 'say "hi" \\ bye')), 'say "hi" \\ bye');
 });

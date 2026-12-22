@@ -82,7 +82,7 @@ test("Claude Code paths are followed before the rules look at them", async (t) =
   const sneaky = await p("Read", { file_path: "innocent.txt" });
   assert.deepEqual([sneaky.target, sneaky.ask], [".env", true]);
   // No path means the project root, and a pattern aimed at secrets still asks.
-  assert.deepEqual([(await p("Grep", { pattern: "KEY" })).target, (await p("Grep", { pattern: "KEY" })).ask], [".", false]);
+  assert.deepEqual([(await p("Grep", { pattern: "KEY", glob: "*.ts" })).target, (await p("Grep", { pattern: "KEY", glob: "*.ts" })).ask], [".", false]);
   assert.equal((await p("Grep", { pattern: "KEY", glob: "**/.env" })).ask, true);
   assert.equal((await p("Glob", { pattern: "../**" })).ask, true);
 });

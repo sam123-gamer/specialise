@@ -98,7 +98,8 @@ export abstract class ExternalRunner implements Runner {
     if (effect === "deny") return "The user's rules don't allow this.";
     if (effect === "allow" && proposal.ask) effect = "ask";
     // Reads and commands stay grantable by name. Anything that changes something is tied to the exact change.
-    const exact = proposal.action === "read" || proposal.action === "shell" ? "" : proposal.fingerprint ?? digest(proposal.preview);
+    // A read carries a fingerprint only when what it covers can't be named by its path, as with a search.
+    const exact = proposal.action === "shell" ? "" : proposal.action === "read" ? proposal.fingerprint ?? "" : proposal.fingerprint ?? digest(proposal.preview);
     const key = `${proposal.action}\0${(proposal.targets ?? [proposal.target]).join("\0")}\0${exact}`;
     if (effect === "allow" || this.#approved.has(key)) return null;
     const { callId = randomUUID(), agent } = from;

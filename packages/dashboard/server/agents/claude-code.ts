@@ -1,6 +1,6 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type Server as HttpServer } from "node:http";
@@ -11,7 +11,8 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { Checkpoints, describeChange, isSensitive, Workspace, type RunResult, type Tool } from "@specialise/engine";
 import { claudeEnvironment } from "./known.ts";
-import { resolveAll } from "./paths.ts";
+import { resolveAll, safeGlob } from "./paths.ts";
+import { terminate } from "./process.ts";
 import { digest, ExternalRunner, plain, type Guarded, type Host } from "./runner.ts";
 
 const OURS = "mcp__specialise__";
@@ -30,7 +31,7 @@ export async function propose(name: string, input: Record<string, unknown>, fold
     const command = text(input.command);
     return { action: "shell", target: command, preview: command, reversible: false };
   }
-  if (name === "Edit" || name === "Write" || name === "NotebookEdit") {
+  if (["Edit", "Write", "MultiEdit", "NotebookEdit"].includes(name)) {
     const { targets, ask } = await resolveAll(folder, [raw]);
     const target = targets[0] ?? raw;
     const preview = name === "Edit" ? describeChange(text(input.old_string), text(input.new_string))
@@ -42,12 +43,37 @@ export async function propose(name: string, input: Record<string, unknown>, fold
     const { targets, ask } = await resolveAll(folder, [raw]);
     const target = targets[0] ?? ".";
     const pattern = text(input.pattern);
-    // A pattern or filter that aims at secrets, or at somewhere else, is judged like the file itself.
-    const aimed = [text(input.glob), pattern].some((value) => value !== "" && (isSensitive(value) || isAbsolute(value) || value.split("/").includes("..")));
-    return { action: "read", target, preview: `${name} ${target === "." ? pattern || "." : target}`, reversible: true, ask: ask || aimed };
+    const glob = text(input.glob);
+    // A filter that aims at secrets, or at somewhere else, is judged like the file itself.
+    const elsewhere = (value: string) => value !== "" && (isSensitive(value) || isAbsolute(value) || value.split("/").includes(".."));
+    let risky = false;
+    if (name === "Grep") {
+      // Matching lines can be secrets. Other modes still answer questions about them, unless a filter rules secret files out.
+      const type = text(input.type);
+      const narrowed = (glob !== "" && safeGlob(glob)) || (type !== "" && safeGlob(`*.${type}`))
+        || (target !== "." && (await stat(resolve(folder, target)).then((info) => info.isFile(), () => false)));
+      risky = input.output_mode === "content" || elsewhere(glob) || !narrowed;
+    } else if (name === "Glob") risky = elsewhere(pattern) || !safeGlob(pattern);
+    const searching = name === "Grep" || name === "Glob";
+    return {
+      action: "read", target, reversible: true, ask: ask || risky,
+      preview: `${name} ${target === "." ? pattern || "." : target}${searching && risky ? `\n${JSON.stringify(input, null, 2)}` : ""}`,
+      // Allowing one such search for the session mustn't allow a different one.
+      ...(risky ? { fingerprint: digest([name, target, input]) } : {}),
+    };
   }
   return { action: "connector", target: `claude-code/${name}`, preview: JSON.stringify(input, null, 2), reversible: false, fingerprint: digest([name, input]) };
 }
+
+/**
+ * Ask rules beat allow rules from every source, so the user's own `permissions.allow` can't skip our approval.
+ * The sandbox setting matters too: with it on, Claude Code runs sandboxed commands despite a bare Bash ask rule.
+ * See code.claude.com/docs/en/permissions.
+ */
+const SETTINGS = JSON.stringify({
+  permissions: { ask: ["Read", "Glob", "Grep", "LS", "Bash", "PowerShell", "Edit", "Write", "MultiEdit", "NotebookEdit", "WebFetch"] },
+  sandbox: { autoAllowBashIfSandboxed: false },
+});
 
 /** Built-in tools that would act without one of our approvals, or that need a person at a terminal. */
 const UNMAPPED = ["AskUserQuestion", "EnterWorktree", "ExitWorktree", "CronCreate", "CronDelete", "CronList", "RemoteTrigger", "ScheduleWakeup", "PushNotification"];
@@ -197,8 +223,8 @@ export class ClaudeCodeRunner extends ExternalRunner {
         "-p", "--output-format", "stream-json", "--input-format", "stream-json", "--verbose", "--include-partial-messages",
         // Only our server and the user's own sign-in settings count; project files can't loosen the rules or add servers.
         "--permission-mode", "default", "--setting-sources", "user", "--strict-mcp-config", "--mcp-config", configPath,
-        // Reads would otherwise skip the prompt, so ask about them too and let our rules answer.
-        "--settings", JSON.stringify({ permissions: { ask: ["Read", "Glob", "Grep", "LS"] } }),
+        // Reads would otherwise skip the prompt, and so would anything the user's own settings allow. Our rules answer instead.
+        "--settings", SETTINGS,
         "--permission-prompt-tool", `${OURS}${APPROVE}`, "--disallowedTools", UNMAPPED.join(","),
         ...(external === null ? [] : ["--resume", external]),
       ];
@@ -213,7 +239,7 @@ export class ClaudeCodeRunner extends ExternalRunner {
     let answer = "";
     let errors = "";
     let result: RunResult = { status: "failed", text: "", detail: "Claude Code ended without an answer." };
-    const onAbort = () => child.kill("SIGTERM");
+    const onAbort = () => terminate(child);
     signal.addEventListener("abort", onAbort, { once: true });
     child.stderr.on("data", (chunk: Buffer) => { errors = (errors + chunk.toString()).slice(-2000); });
     child.stdin.on("error", () => undefined);
@@ -282,7 +308,7 @@ export class ClaudeCodeRunner extends ExternalRunner {
     } finally {
       signal.removeEventListener("abort", onAbort);
       child.stdin.end();
-      if (child.exitCode === null) child.kill("SIGTERM");
+      terminate(child);
       await cleanup();
       this.#child = null;
     }

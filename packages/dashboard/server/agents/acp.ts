@@ -3,9 +3,10 @@ import { Readable, Writable } from "node:stream";
 import * as acp from "@agentclientprotocol/sdk";
 import { commandEnvironment, describeChange, type RunResult } from "@specialise/engine";
 import { resolvePath } from "./paths.ts";
+import { terminate, track } from "./process.ts";
 import { digest, ExternalRunner, plain, type Guarded, type Host } from "./runner.ts";
 
-export interface Command { command: string; args: string[] }
+export interface Command { command: string; args: string[]; /** Added to the filtered environment. */ env?: Record<string, string> }
 
 const START_MS = 60_000;
 
@@ -35,7 +36,9 @@ export async function propose(call: acp.ToolCallUpdate, folder: string): Promise
   }
   if (paths.length > 0 && (call.kind === "read" || call.kind === "search")) {
     const { targets, ask } = await resolved(paths);
-    return { action: "read", target: targets.join(", ") || ".", targets, ask, preview: title, reversible: true };
+    // A search returns file contents and we can't tell which files it covers, so each different one is asked about.
+    const search = call.kind === "search" ? { ask: true, fingerprint: digest([title, call.rawInput]), preview: raw ? `${title}\n${raw}` : title } : { ask, preview: title };
+    return { action: "read", target: targets.join(", ") || ".", targets, reversible: true, ...search };
   }
   if (paths.length > 0 && ["edit", "delete", "move"].includes(call.kind ?? "")) {
     const { targets, ask } = await resolved(paths);
@@ -73,14 +76,18 @@ export class AcpRunner extends ExternalRunner {
   override close(): void {
     super.close();
     this.#connection?.close();
-    this.#child?.kill();
+    if (this.#child) terminate(this.#child, { group: true });
+    this.#child = null;
     this.#connection = null;
   }
 
   async #connect(): Promise<acp.ClientConnection> {
     if (this.#connection && !this.#connection.signal.aborted) return this.#connection;
-    const { command, args } = this.#command;
-    const child = spawn(command, args, { cwd: this.host.folder, env: commandEnvironment(), stdio: ["pipe", "pipe", "ignore"] });
+    const { command, args, env } = this.#command;
+    if (this.#child) terminate(this.#child, { group: true });
+    // Detached gives it a process group of its own, so closing also ends what it started.
+    const child = spawn(command, args, { cwd: this.host.folder, env: { ...commandEnvironment(), ...env }, stdio: ["pipe", "pipe", "ignore"], detached: process.platform !== "win32" });
+    track(child);
     const failed = new Promise<never>((_, reject) => {
       child.once("error", () => reject(new Error(`${this.#name} couldn't be started. Check that it's installed.`)));
       child.once("exit", (code) => reject(new Error(`${this.#name} closed unexpectedly${code ? ` with code ${code}` : ""}. Run it once in a terminal to check it's signed in.`)));
@@ -107,7 +114,8 @@ export class AcpRunner extends ExternalRunner {
     } catch (error) {
       this.#connection = null;
       connection.close();
-      child.kill();
+      terminate(child, { group: true });
+      this.#child = null;
       throw /auth/i.test(error instanceof Error ? error.message : "")
         ? new Error(`${this.#name} isn't signed in. Open it once in a terminal and sign in, then try again.`) : error;
     }

@@ -4,8 +4,8 @@ import type { AgentInfo, ConnectorInfo, ProviderInfo, ServiceInfo } from "../../
 import { call, Refused } from "../api.ts";
 import { Icon } from "../icons.tsx";
 import { OptimisticSwitch } from "../features/OptimisticSwitch.tsx";
-import { Button, Choice, Dialog, External, gigabytes, Lamp, Page, TextField, Waiting, type Tone } from "../parts.tsx";
-import { attempt, messageOf, toast, useApp, useQuery } from "../state.ts";
+import { Button, Choice, Dialog, External, gigabytes, Lamp, Page, TextField, useConfirm, Waiting, type Tone } from "../parts.tsx";
+import { attempt, messageOf, openLater, toast, useApp, useQuery } from "../state.ts";
 
 /** An answer from the service, with a way to ask again. */
 interface Asked<T> { data?: T[]; error?: string; loading: boolean; reload(): Promise<void> }
@@ -207,6 +207,13 @@ function Provider({ provider }: { provider: ProviderInfo }) {
   const [open, setOpen] = useState(false);
   const status = connected === "environment" ? "Connected through your terminal's settings" : connected ? "Connected" : custom ? note : ACCESS[access];
   const verb = open ? "Close" : connected ? "Manage" : "Connect";
+  const { ask, dialog } = useConfirm();
+  const disconnect = () => ask({
+    title: `Disconnect ${name}?`, verb: "Disconnect",
+    body: access === "local" ? `SPECIALISE stops using ${name}. Downloaded models stay on this computer.`
+      : `SPECIALISE deletes the key it saved for ${name}${custom ? " and removes this address from your list" : ""}. To use it again, you'll have to connect it again.`,
+    run: () => attempt(() => call("disconnectProvider", { id }), `Disconnected ${name}`),
+  });
   return (
     <li className="connection">
       <div className="row">
@@ -217,7 +224,8 @@ function Provider({ provider }: { provider: ProviderInfo }) {
         <div className="detail">
           {note && <p className="quiet-text">{note}</p>}
           {kind === "ollama" ? <Ollama provider={provider} /> : <ProviderForm provider={provider} />}
-          {connected && connected !== "environment" && <Button kind="danger" onClick={() => attempt(() => call("disconnectProvider", { id }), `Disconnected ${name}`)}>Disconnect</Button>}
+          {connected && connected !== "environment" && <Button kind="danger" onClick={disconnect}>Disconnect</Button>}
+          {dialog}
         </div>
       )}
     </li>
@@ -323,14 +331,28 @@ function SignIns({ query }: { query: Asked<SignIn> }) {
 function SignInCard({ one }: { one: SignIn }) {
   const { id, name, kind, how, installed, signedIn, account, billing, command, help, docs } = one;
   const [busy, setBusy] = useState(false);
+  const [url, setUrl] = useState<string | null>(null);
+  const { ask, dialog } = useConfirm();
+  const signOut = () => ask({
+    title: `Sign out of ${name}?`, verb: "Sign out",
+    body: how === "oauth" ? `SPECIALISE forgets the key it saved for ${name}. To use it again, you'll have to sign in again.`
+      : `This runs ${name}'s own sign-out on this computer, so you're signed out in your terminal and other apps that share that sign-in too.`,
+    run: () => attempt(() => call("signOutOf", { id }), `Signed out of ${name}.`),
+  });
   const tone: Tone = signedIn ? "good" : installed ? "ask" : "off";
   const state = how === "none" ? "Nothing to sign in to" : !installed ? "Not installed" : signedIn ? `Signed in${account ? ` as ${account}` : ""}` : "Not signed in";
   const start = async () => {
     setBusy(true);
+    setUrl(null);
+    const tab = how === "oauth" ? openLater() : null; // Before the await, or the browser blocks it.
     const worked = await attempt(async () => {
       const result = await call("startSignIn", { id });
-      if ("url" in result) window.open(result.url, "_blank", "noopener,noreferrer");
+      if ("url" in result) {
+        setUrl(result.url);
+        tab?.show(result.url);
+      } else tab?.close();
     });
+    if (!worked) tab?.close();
     setBusy(false);
     if (worked) toast(how === "oauth" ? `Finish signing in to ${name} in your browser.` : `Started. Finish signing in to ${name} in the window that opened.`);
   };
@@ -343,12 +365,14 @@ function SignInCard({ one }: { one: SignIn }) {
       <p className="pays"><b>Who pays</b> {billing}</p>
       {command && <pre className="command" aria-label={`Command for ${name}`}>{command}</pre>}
       <p className="quiet-text">{help}</p>
+      {url && !signedIn && <p className="quiet-text"><External href={url}>Open the {name} sign-in page</External></p>}
+      {dialog}
       <div className="service-foot">
         <p className="state" role="status"><Lamp tone={tone} /><span>{state}</span></p>
         <span className="actions">
           <External href={docs}>Docs</External>
           {how !== "none" && installed && !signedIn && <Button kind="solid" busy={busy} onClick={start}>Sign in<span className="unseen"> to {name}</span></Button>}
-          {how !== "none" && installed && signedIn && <Button kind="plain" onClick={() => void attempt(() => call("signOutOf", { id }), `Signed out of ${name}.`)}>Sign out<span className="unseen"> of {name}</span></Button>}
+          {how !== "none" && installed && signedIn && <Button kind="plain" onClick={signOut}>Sign out<span className="unseen"> of {name}</span></Button>}
         </span>
       </div>
     </li>
@@ -419,6 +443,12 @@ function Service({ service: { id, connected, account, problem } }: { service: Se
   const { name, about, link, hint } = SERVICES[id];
   const [token, setToken] = useState("");
   const form = useForm();
+  const { ask, dialog } = useConfirm();
+  const disconnect = (close: () => void) => ask({
+    title: `Disconnect ${name}?`, verb: `Disconnect ${name}`,
+    body: `SPECIALISE deletes the ${name} token it saved, and can't use your account until you paste a token again. Nothing at ${name} changes, and the token stays valid there until you revoke it.`,
+    run: () => form.submit(() => call("disconnectService", { id }), `Disconnected ${name}`).then((ok) => { if (ok) close(); }),
+  });
   return (
     <ServiceCard name={name} about={about} tone={problem ? "bad" : connected ? "good" : "off"} state={problem ?? (connected ? `Connected${account ? ` to ${account}` : ""}` : "Not connected")}>
       <Opens verb={connected && !problem ? "Manage" : "Connect"} name={name} solid={!connected || !!problem}>
@@ -430,7 +460,8 @@ function Service({ service: { id, connected, account, problem } }: { service: Se
               <Button type="submit" kind="solid" busy={form.busy} disabled={!token.trim()}>Connect</Button>
               {form.error}
             </form>
-            {connected && <footer><Button kind="danger" onClick={() => form.submit(() => call("disconnectService", { id }), `Disconnected ${name}`).then((ok) => { if (ok) close(); })}>Disconnect {name}</Button></footer>}
+            {connected && <footer><Button kind="danger" onClick={() => disconnect(close)}>Disconnect {name}</Button></footer>}
+            {dialog}
           </>
         )}
       </Opens>
@@ -507,6 +538,12 @@ function Connector({ connector: { id, name, state, problem: raw, signInUrl, tool
   const problem = friendly(raw, address);
   const form = useForm();
   const [tone, text] = STATES[state];
+  const { ask, dialog } = useConfirm();
+  const remove = () => ask({
+    title: `Remove ${name}?`, verb: `Remove ${name}`,
+    body: `SPECIALISE removes ${name} and deletes any sign-in or token it saved for it. Agents lose its tools until you add it again.`,
+    run: () => form.submit(() => call("removeConnector", { id }), `Removed ${name}`),
+  });
   const active = tools.filter(({ on }) => on).length;
   const about = PRESETS.find(({ url }) => url === address)?.about ?? address;
   return (
@@ -522,7 +559,8 @@ function Connector({ connector: { id, name, state, problem: raw, signInUrl, tool
             {tools.length > 0 && <ul className="tools">{tools.map((tool) => (
               <li key={tool.name}><div><b>{tool.name}</b><small>{tool.description}</small></div><OptimisticSwitch label={tool.name} on={tool.on} change={(on) => form.submit(() => call("turnTool", { id, tool: tool.name, on }))} /></li>
             ))}</ul>}
-            <footer><Button kind="danger" onClick={() => form.submit(() => call("removeConnector", { id }), `Removed ${name}`)}>Remove {name}</Button></footer>
+            <footer><Button kind="danger" onClick={remove}>Remove {name}</Button></footer>
+            {dialog}
           </>
         )}
       </Opens>

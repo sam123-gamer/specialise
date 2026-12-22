@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { lstat, readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
-import { isSensitive, Workspace } from "@specialise/engine";
+import { commandEnvironment, isSensitive, Workspace } from "@specialise/engine";
 import { plainShapeErrors, sendLimited } from "./rate-limit.ts";
 import { z } from "zod";
 import type { Deployment, VercelProject } from "../shared/types.ts";
@@ -49,8 +49,8 @@ export async function deployFiles(folder: string): Promise<{ paths: string[]; le
   let listed: string[];
   try {
     const { stdout } = await promisify(execFile)(
-      "git", ["-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-      { cwd: folder, maxBuffer: 50_000_000 },
+      "git", ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+      { cwd: folder, maxBuffer: 50_000_000, env: commandEnvironment() },
     );
     listed = [...new Set(stdout.split("\0").filter(Boolean))];
   } catch {

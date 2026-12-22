@@ -11,6 +11,8 @@ const profile = [
   '(deny file-read-data (subpath "/Users") (subpath (param "HOME")))',
   '(allow file-read-data (subpath (param "PROJECT")))',
   '(allow file-write-data (literal "/dev/null"))',
+  // The keychain answers over Mach, so blocking file reads alone doesn't protect it.
+  '(deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd") (global-name "com.apple.securityd.xpc"))',
 ].join("\n");
 
 export function shellLaunch(command: string, folder: string, mode: ShellMode) {

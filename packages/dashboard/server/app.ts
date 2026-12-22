@@ -6,6 +6,7 @@ import { createApi } from "./api.ts";
 import { Chats } from "./chats.ts";
 import { createCliBridge, removeServiceFile, serviceFolder, writeServiceFile } from "./cli-bridge.ts";
 import { Connectors } from "./connectors.ts";
+import { stopDeploys } from "./deploy.ts";
 import { Dns } from "./dns.ts";
 import { LocalServer } from "./http.ts";
 import { Models } from "./models.ts";
@@ -85,6 +86,7 @@ export async function startApp(options: AppOptions) {
     async close() {
       if (found) await removeServiceFile(found, cli.key).catch(() => {});
       await chats.closeAll();
+      await stopDeploys(store);
       await connectors.closeAll();
       await phone.close();
       await running.close();

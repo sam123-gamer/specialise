@@ -136,7 +136,7 @@ function Steps({ session, reload }: { session: DeploySession; reload(): unknown 
           {run.state === "done" && (run.url
             ? <Result url={run.url} />
             : <p>Done, but no address was printed. Check the log below or the provider's site.</p>)}
-          {run.state === "failed" && <p className="error" role="alert">{run.lines.at(-1)} Fix that, then deploy again.</p>}
+          {run.state === "failed" && <p className="error" role="alert">The deploy stopped with an error. The log below says why.</p>}
           {run.lines.length > 0 && <Output text={run.lines.join("\n")} />}
           <p className="unseen" role="status">{run.state === "done" ? "Deployed" : run.state === "failed" ? "Deploy failed" : "Deploy running"}</p>
         </li>

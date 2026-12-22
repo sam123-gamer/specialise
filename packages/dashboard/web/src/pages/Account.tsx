@@ -198,7 +198,7 @@ function Danger() {
   const [password, setPassword] = useState("");
   const f = useAct();
   return (
-    <Section title="Delete account" lead="This removes your account and signs you out everywhere. It can't be undone.">
+    <Section title="Delete account" lead="This removes your account and signs you out everywhere. It can't be undone. Chats, saved keys and connections on this computer stay for the next account.">
       {!asking ? <div className="acct-row"><Button className="button danger" onClick={() => setAsking(true)}>Delete account</Button></div> : (
         <form onSubmit={f.act(async () => { await call("deleteAccount", { password }); leave("Your account was deleted."); })}>
           <Password label="Your password" value={password} onChange={setPassword} />

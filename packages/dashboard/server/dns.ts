@@ -3,7 +3,8 @@ import { isIPv4, isIPv6 } from "node:net";
 import { z } from "zod";
 import type { DnsApplied, DnsChange, DnsFields, DnsRecord } from "../shared/types.ts";
 import type { Batch, Cloudflare } from "./cloudflare.ts";
-import type { DnsApi } from "./hosts/types.ts";
+import { clashes } from "./hosts/kit.ts";
+import { PartialChange, type DnsApi } from "./hosts/types.ts";
 import type { Store } from "./store.ts";
 
 /** The types that are one line of text. Others can be deleted and restored, but not written here. */
@@ -190,6 +191,8 @@ export class Dns {
     }
     const recorded: DnsChange[] = [];
     let failure: { change: DnsChange; message: string } | null = null;
+    /** Draft entries to rewrite, because a failure left things different from what was reviewed. */
+    const instead = new Map<string, DnsChange>();
     if (backend.changes === "atomic" && backend.batch) {
       const batch: Required<Batch> = { deletes: [], patches: [], posts: [] };
       for (const change of changes) {
@@ -202,16 +205,22 @@ export class Dns {
       let next = 0;
       recorded.push(...changes.map((change) => (change.kind === "add" ? { ...change, addedId: added[next++]?.id } : change)));
     } else {
-      // One at a time: removals first so a name can change type, then edits, then additions. The first failure stops everything after it.
-      const order = { delete: 0, edit: 1, add: 2 } as const;
-      for (const change of [...changes].sort((a, b) => order[a.kind] - order[b.kind])) {
+      // One at a time, adding before removing so a name is never left empty. A removal goes first only when
+      // something else can't be added until it's gone. The first failure stops everything after it.
+      const blocks = (change: DnsChange) => change.kind === "delete"
+        && changes.some((other) => other.kind !== "delete" && clashes(change.before, other.after));
+      const order = (change: DnsChange) => (blocks(change) ? 0 : { edit: 1, add: 2, delete: 3 }[change.kind]);
+      for (const change of [...changes].sort((a, b) => order(a) - order(b))) {
         try {
-          if (change.kind === "delete") await backend.remove(zone, change.before);
-          else if (change.kind === "edit") recorded.push({ ...change, afterId: (await backend.edit(zone, change.before, change.after)).id } as DnsChange);
+          if (change.kind === "delete") {
+            await backend.remove(zone, change.before);
+            recorded.push(change);
+          } else if (change.kind === "edit") recorded.push({ ...change, afterId: (await backend.edit(zone, change.before, change.after)).id } as DnsChange);
           else recorded.push({ ...change, addedId: (await backend.add(zone, change.after)).id } as DnsChange);
-          if (change.kind === "delete") recorded.push(change);
         } catch (error) {
           failure = { change, message: error instanceof Error ? error.message : String(error) };
+          if (change.kind === "edit" && error instanceof PartialChange) this.#settle(zone, change, error, recorded, instead);
+          else if (change.kind !== "delete") failure.message += await this.#putBack(backend, zone, change.after, recorded, instead);
           break;
         }
       }
@@ -222,12 +231,49 @@ export class Dns {
       this.#store.log("dns", `Changed DNS for ${zone.name}`, recorded.map(lineOf).join("\n"));
     }
     const doneIds = new Set(recorded.map(({ id }) => id));
-    this.#save(zone.id, this.draft(zone.id).filter(({ id }) => !(reviewed.includes(id) && (failure === null || doneIds.has(id)))));
+    this.#save(zone.id, this.draft(zone.id)
+      .filter(({ id }) => !(reviewed.includes(id) && (failure === null || doneIds.has(id))))
+      .map((change) => instead.get(change.id) ?? change));
     if (failure) {
-      const left = changes.filter(({ id }) => !doneIds.has(id));
-      throw new Error(`Stopped at "${describe(failure.change)}": ${failure.message} ${recorded.length === 0 ? "Nothing was applied." : `Applied before it: ${recorded.map(lineOf).join("; ")}.`} Not applied, still in the draft: ${left.map(lineOf).join("; ")}.`);
+      const left = changes.filter(({ id }) => !doneIds.has(id)).map((change) => instead.get(change.id) ?? change);
+      // A record that was deleted along the way means something did happen, even with nothing in the history.
+      const nothing = /deleted/.test(failure.message) ? "" : "Nothing was applied.";
+      const happened = recorded.length === 0 ? nothing : `Applied before it: ${recorded.map(lineOf).join("; ")}.`;
+      throw new Error([`Stopped at "${describe(failure.change)}": ${failure.message}`, happened, `Not applied, still in the draft: ${left.map(lineOf).join("; ")}.`].filter(Boolean).join(" "));
     }
     return applied;
+  }
+
+  /** Records where a half-finished edit really ended up, and what's left to do about it. */
+  #settle(zone: { name: string }, change: DnsChange & { kind: "edit" }, partial: PartialChange, recorded: DnsChange[], instead: Map<string, DnsChange>): void {
+    const { id, by, before, after } = change;
+    const remake = (body: Omit<DnsChange, "id" | "by" | "risks">) => ({ ...body, id, by, risks: risks(body, zone.name) }) as DnsChange;
+    if (partial.state === "restored") instead.set(id, remake({ kind: "edit", before: partial.record ?? before, after } as DnsChange));
+    else if (partial.state === "gone") {
+      recorded.push({ ...remake({ kind: "delete", before } as DnsChange), id: randomUUID() });
+      instead.set(id, remake({ kind: "add", after } as DnsChange));
+    } else {
+      recorded.push(Object.assign(remake({ kind: "add", after } as DnsChange), { id: randomUUID(), addedId: partial.record?.id }));
+      instead.set(id, remake({ kind: "delete", before } as DnsChange));
+    }
+  }
+
+  /** When an addition fails, puts back what was just removed to make way for it. Returns what to tell the person. */
+  async #putBack(backend: DnsApi, zone: { id: string; name: string }, wanted: DnsFields, recorded: DnsChange[], instead: Map<string, DnsChange>): Promise<string> {
+    let said = "";
+    for (const change of [...recorded]) {
+      if (change.kind !== "delete" || !clashes(change.before, wanted)) continue;
+      const line = `${change.before.type} ${change.before.name} ${change.before.content}`;
+      const back = await backend.add(zone, change.before).catch(() => null);
+      if (!back) {
+        said += ` ${line} was deleted and couldn't be put back.`;
+        continue;
+      }
+      recorded.splice(recorded.indexOf(change), 1);
+      instead.set(change.id, { ...change, before: back });
+      said += ` ${line} was deleted and then put back.`;
+    }
+    return said;
   }
 
   applied(): DnsApplied[] {

@@ -61,6 +61,15 @@ async function withStage<T>(job: Job, stage: Promise<Stage>, work: (stage: Stage
     await made.remove();
   }
 }
+/** An empty folder to run a host's tool in, so it can't pick up settings (and build commands) from the project. */
+async function apart<T>(work: (dir: string) => Promise<T>): Promise<T> {
+  const dir = await mkdtemp(join(tmpdir(), "specialise-run-"));
+  try {
+    return await work(dir);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
 const built = async (job: Job) => stageOutput(await inside(job.folder, job.output));
 const tokenEnv = (job: Job, name: string): Record<string, string> => (job.token ? { [name]: job.token } : {});
 
@@ -69,11 +78,15 @@ const cloudflare: Runner = {
   signIn: "Wrangler's own browser sign-in (wrangler login).",
   pays: "Your Cloudflare account. Static files are free on Workers; usage past the free plan is billed by Cloudflare.",
   preview: false,
-  deploy: (job) => withStage(job, built(job), async (stage) => {
+  deploy: (job) => withStage(job, built(job), (stage) => apart(async (cwd) => {
     const { command, before } = wrangler();
-    const ran = check(await tool(job, command, [...before, "deploy", "--name", job.name, "--assets", stage.dir, "--compatibility-date", new Date().toISOString().slice(0, 10)], stage.dir), "Cloudflare");
+    const date = new Date().toISOString().slice(0, 10);
+    // Our own settings, with no build command. Naming them stops wrangler looking for others.
+    const config = join(cwd, "wrangler.json");
+    await writeFile(config, JSON.stringify({ name: job.name, compatibility_date: date }));
+    const ran = check(await tool(job, command, [...before, "deploy", "--name", job.name, "--assets", stage.dir, "--compatibility-date", date, "--config", config], cwd), "Cloudflare");
     return { url: lastUrl(ran.output, /https:\/\/[a-z0-9.-]+\.workers\.dev[^\s]*/gi) };
-  }),
+  })),
 };
 
 const vercel: Runner = {
@@ -99,14 +112,14 @@ const netlify: Runner = {
   pays: "Your Netlify account, on your plan.",
   preview: true,
   cli: { command: "netlify", install: "npm install -g netlify-cli", tokenEnv: "NETLIFY_AUTH_TOKEN" },
-  deploy: (job) => withStage(job, built(job), async (stage) => {
+  deploy: (job) => withStage(job, built(job), (stage) => apart(async (cwd) => {
     const env = tokenEnv(job, "NETLIFY_AUTH_TOKEN");
     const args = ["deploy", "--dir", stage.dir, "--json", "--no-build", "--site", job.name, ...(job.production ? ["--prod"] : [])];
-    let ran = await tool(job, "netlify", args, stage.dir, env, true);
+    let ran = await tool(job, "netlify", args, cwd, env, true);
     if (ran.code !== 0 && /not found|no project|no site/i.test(ran.output)) {
       job.log(`There's no site called ${job.name} yet. Creating it.`);
-      check(await tool(job, "netlify", ["sites:create", "--name", job.name], stage.dir, env), "Netlify");
-      ran = await tool(job, "netlify", args, stage.dir, env, true);
+      check(await tool(job, "netlify", ["sites:create", "--name", job.name], cwd, env), "Netlify");
+      ran = await tool(job, "netlify", args, cwd, env, true);
     }
     check(ran, "Netlify");
     let found: z.infer<typeof NetlifyResult>;
@@ -116,7 +129,7 @@ const netlify: Runner = {
       throw new Error("Netlify finished but its answer couldn't be read. Check the site in Netlify.");
     }
     return { url: (job.production ? found.url : found.deploy_url) ?? found.deploy_url ?? found.url ?? null };
-  }),
+  })),
 };
 
 const surge: Runner = {

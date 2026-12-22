@@ -11,17 +11,37 @@ export const ENGINE_ABILITIES: Abilities = { steer: true, pause: true, undo: tru
 const CLAUDE_ABILITIES: Abilities = { steer: true, pause: false, undo: false, subAgents: false, model: false };
 const ACP_ABILITIES: Abilities = { steer: false, pause: false, undo: false, subAgents: false, model: false };
 
+const ASK = { "*": "ask", edit: "ask", bash: "ask", webfetch: "ask" };
+
+/**
+ * Makes OpenCode ask before it acts. Checked against OpenCode 1.19.6.
+ * A project's own config is switched off: its agent permissions would outrank ours, and it can also add plugins that run code.
+ * The user's global config stays, and the same rules are repeated for each built-in agent because agent rules come last.
+ */
+export const OPENCODE_ASK: Record<string, string> = {
+  OPENCODE_DISABLE_PROJECT_CONFIG: "1",
+  OPENCODE_PERMISSION: JSON.stringify(ASK),
+  OPENCODE_CONFIG_CONTENT: JSON.stringify({
+    default_agent: "build",
+    agent: { build: { permission: ASK }, general: { permission: ASK }, plan: { permission: { ...ASK, edit: "deny" } } },
+  }),
+};
+
 /** Agents that speak the Agent Client Protocol. Start commands come from its public registry. */
-const ACP: { id: string; name: string; command: string; args: string[]; docs: string; help: string }[] = [
-  { id: "codex", name: "Codex", command: "codex-acp", args: [], docs: "https://github.com/agentclientprotocol/codex-acp", help: "npm install -g @agentclientprotocol/codex-acp" },
-  { id: "opencode", name: "OpenCode", command: "opencode", args: ["acp"], docs: "https://opencode.ai", help: "npm install -g opencode-ai" },
-  { id: "gemini", name: "Gemini CLI", command: "gemini", args: ["--acp"], docs: "https://geminicli.com", help: "npm install -g @google/gemini-cli" },
-  { id: "copilot", name: "GitHub Copilot", command: "copilot", args: ["--acp"], docs: "https://github.com/features/copilot/cli/", help: "npm install -g @github/copilot" },
-  { id: "cursor", name: "Cursor", command: "cursor-agent", args: ["acp"], docs: "https://cursor.com/docs/cli/acp", help: "" },
-  { id: "goose", name: "goose", command: "goose", args: ["acp"], docs: "https://block.github.io/goose/", help: "" },
-  { id: "qwen", name: "Qwen Code", command: "qwen", args: ["--acp"], docs: "https://qwenlm.github.io/qwen-code-docs/en/users/overview", help: "npm install -g @qwen-code/qwen-code" },
-  { id: "kimi", name: "Kimi Code", command: "kimi", args: ["acp"], docs: "https://moonshotai.github.io/kimi-code/", help: "npm install -g @moonshot-ai/kimi-code" },
-  { id: "cline", name: "Cline", command: "cline", args: ["--acp"], docs: "https://cline.bot/cli", help: "npm install -g cline" },
+const ACP: { id: string; name: string; command: string; args: string[]; docs: string; help: string;
+  env?: Record<string, string>;
+  /** We have no checked way to make it ask, so its own permission settings decide. The Rules page says so. */
+  ownPermissions?: true;
+}[] = [
+  { id: "codex", name: "Codex", command: "codex-acp", args: [], docs: "https://github.com/agentclientprotocol/codex-acp", help: "npm install -g @agentclientprotocol/codex-acp", ownPermissions: true },
+  { id: "opencode", name: "OpenCode", command: "opencode", args: ["acp"], docs: "https://opencode.ai", help: "npm install -g opencode-ai", env: OPENCODE_ASK },
+  { id: "gemini", name: "Gemini CLI", command: "gemini", args: ["--acp", "--approval-mode", "default"], docs: "https://geminicli.com", help: "npm install -g @google/gemini-cli", ownPermissions: true },
+  { id: "copilot", name: "GitHub Copilot", command: "copilot", args: ["--acp"], docs: "https://github.com/features/copilot/cli/", help: "npm install -g @github/copilot", ownPermissions: true },
+  { id: "cursor", name: "Cursor", command: "cursor-agent", args: ["acp"], docs: "https://cursor.com/docs/cli/acp", help: "", ownPermissions: true },
+  { id: "goose", name: "goose", command: "goose", args: ["acp"], docs: "https://block.github.io/goose/", help: "", env: { GOOSE_MODE: "approve" }, ownPermissions: true },
+  { id: "qwen", name: "Qwen Code", command: "qwen", args: ["--acp"], docs: "https://qwenlm.github.io/qwen-code-docs/en/users/overview", help: "npm install -g @qwen-code/qwen-code", ownPermissions: true },
+  { id: "kimi", name: "Kimi Code", command: "kimi", args: ["acp"], docs: "https://moonshotai.github.io/kimi-code/", help: "npm install -g @moonshot-ai/kimi-code", ownPermissions: true },
+  { id: "cline", name: "Cline", command: "cline", args: ["--acp"], docs: "https://cline.bot/cli", help: "npm install -g cline", ownPermissions: true },
 ];
 
 export async function findCommand(name: string): Promise<string | null> {
@@ -89,5 +109,5 @@ export async function acpCommand(id: string): Promise<Command> {
   const agent = ACP.find((candidate) => candidate.id === id);
   const command = agent && await findCommand(agent.command);
   if (!agent || !command) throw new Error(`${agentName(id)} isn't installed on this computer.`);
-  return { command, args: agent.args };
+  return { command, args: agent.args, ...(agent.env ? { env: agent.env } : {}) };
 }

@@ -8,7 +8,7 @@ Usage: specialise [options]     Start the dashboard and open it in your browser
        specialise tui [options] Work in the terminal (add --help for its options)
        spc --help               Commands for your computer, agents and notes
 
-  --port <number>   Port for the dashboard (default: 4174)
+  --port <number>   Port for the dashboard (default: 10467)
   --data <folder>   Where the dashboard keeps its data
   --no-open         Don't open a browser; print the link instead
   -h, --help        Show this

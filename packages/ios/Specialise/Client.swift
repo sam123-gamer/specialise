@@ -76,7 +76,10 @@ final class Client {
 
   private(set) var connection: Connection?
   private(set) var session: String?
-  var phase: Phase { connection == nil ? .connect : session == nil ? .signIn : .live }
+  var phase: Phase { isDemo ? .live : connection == nil ? .connect : session == nil ? .signIn : .live }
+  /// Showing sample data: no Mac, no network, no keychain.
+  private(set) var isDemo = false
+  @ObservationIgnored private var demo: Demo?
   /// A pairing link (opened or pasted) waiting for the person to confirm it.
   var incoming: PairLink?
   private(set) var pairing = false
@@ -114,6 +117,49 @@ final class Client {
     session = Vault.get("session")
   }
 
+  // MARK: Demo
+
+  func startDemo() {
+    guard connection == nil, !pairing else { return }
+    stop()
+    clearData()
+    pairProblem = nil
+    demo = Demo()
+    isDemo = true
+    publishDemo()
+  }
+
+  func endDemo() {
+    guard isDemo else { return }
+    stop()
+    clearData()
+    mac = nil
+    demo = nil
+    isDemo = false
+  }
+
+  /// Copies the sample data into the same state a real Mac fills.
+  private func publishDemo() {
+    guard let demo else { return }
+    user = Demo.user
+    mac = Demo.mac
+    sample = demo.sample
+    cpu = demo.cpu
+    chats = demo.chats
+    approvals = demo.approvals
+    today = demo.today
+    heard()
+  }
+
+  private func playDemo() async {
+    while !Task.isCancelled {
+      publishDemo()
+      try? await Task.sleep(for: Demo.beat)
+      if Task.isCancelled { return }
+      demo?.tick()
+    }
+  }
+
   // MARK: Connecting and signing in
 
   /// A pasted link: a pairing link from the Mac's QR code, or the private link on the Mac itself.
@@ -139,6 +185,8 @@ final class Client {
   func confirm(_ link: PairLink) {
     incoming = nil
     guard !pairing else { return }
+    // Pairing a real Mac leaves the demo.
+    endDemo()
     pairing = true
     pairProblem = nil
     Task {
@@ -189,6 +237,7 @@ final class Client {
   }
 
   func forgetMac() {
+    guard !isDemo else { return endDemo() }
     stop()
     clearData()
     connection = nil
@@ -244,6 +293,7 @@ final class Client {
   }
 
   func signOut() async {
+    guard !isDemo else { return endDemo() }
     _ = try? await call("signOut")
     stop()
     clearData()
@@ -254,6 +304,10 @@ final class Client {
   // MARK: Live
 
   func start() {
+    if isDemo {
+      if stream == nil { stream = Task { [weak self] in await self?.playDemo() } }
+      return
+    }
     guard stream == nil, session != nil else { return }
     Task { await refresh() }
     stream = Task { [weak self] in await self?.listen() }
@@ -285,6 +339,7 @@ final class Client {
   }
 
   func refresh() async {
+    guard !isDemo else { return publishDemo() }
     // An answer that arrives after signing out or switching Macs is thrown away.
     let asked = session
     do {
@@ -299,12 +354,18 @@ final class Client {
     }
     await loadToday()
     if user == nil, let data = try? await call("me"), session == asked { user = try? JSONDecoder().decode(User.self, from: data) }
+    // A paired Mac's own name comes first; the chip is only for the private link, which has no name.
+    if mac == nil, let name = connection?.name, !name.isEmpty { mac = name }
     if mac == nil, let data = try? await call("machineScan"), session == asked, let scan = try? JSONDecoder().decode(Scan.self, from: data) {
       mac = scan.hardware.chip.isEmpty ? scan.hardware.model : scan.hardware.chip
     }
   }
 
   func answer(_ approval: Approval, allow: Bool) async {
+    if isDemo {
+      demo?.answer(approval.id, allow: allow)
+      return publishDemo()
+    }
     approvals.removeAll { $0.id == approval.id }
     do { _ = try await call("answer", ["id": approval.id, "decision": allow ? "once" : "deny"]) } catch {
       note(error)
@@ -320,7 +381,7 @@ final class Client {
 
   private func listen() async {
     var wait: Double = 1
-    while !Task.isCancelled, let connection, let session {
+    while !Task.isCancelled, !isDemo, let connection, let session {
       do {
         var request = URLRequest(url: connection.live)
         sign(&request, via: connection, session: session)
@@ -450,7 +511,7 @@ final class Client {
 
   @discardableResult
   private func call(_ name: String, _ input: [String: Any] = [:]) async throws -> Data {
-    guard let connection else { throw Problem(message: "Connect to your Mac first.") }
+    guard !isDemo, let connection else { throw Problem(message: "Connect to your Mac first.") }
     do { return try await send(name, input, via: connection, session: session) } catch let problem as Problem {
       if problem.code == "unreachable", connection.kind == .paired, await rediscover(), let moved = self.connection {
         // The stream is still waiting on the old address.

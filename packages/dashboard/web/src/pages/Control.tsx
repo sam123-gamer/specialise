@@ -219,7 +219,8 @@ function NewTask() {
   const where = folder ?? defaults.folder;
   const model = picked ?? defaults;
   const installed = agents.data?.filter((one) => one.installed) ?? [];
-  const missing = installed.find(a => a.id === agent)?.signedIn === false ? "Run claude auth login, then return here." : where === null ? "Open a project folder first." : agent === "engine" && model.model === null ? "Choose a model first." : null;
+  const unsigned = installed.find((one) => one.id === agent && one.signedIn === false);
+  const missing = unsigned ? (unsigned.help ? `Sign in to ${unsigned.name}: run ${unsigned.help}, then return here.` : `Sign in to ${unsigned.name} on Connections.`) : where === null ? "Open a project folder first." : agent === "engine" && model.model === null ? "Choose a model first." : null;
   const start = () => attempt(async () => {
     const chat = await call("startChat", { folder: where ?? "", agent, provider: agent === "engine" ? model.provider : null, model: agent === "engine" ? model.model : null, text });
     setText("");
@@ -244,7 +245,7 @@ function NewTask() {
         {agent === "engine" && <ModelPicker value={model} onPick={(provider, id) => setPicked({ provider, model: id })} />}
         <Button kind="solid" disabled={text.trim() === "" || missing !== null} onClick={start}>Start</Button>
       </div>
-      {missing && <p className="hint">{missing} {where === null && <button type="button" className="text-button" onClick={() => setAdding(true)}>Open a folder</button>}</p>}
+      {missing && <p className="hint">{missing} {unsigned && <Link to="/connections">Open Connections</Link>} {where === null && <button type="button" className="text-button" onClick={() => setAdding(true)}>Open a folder</button>}</p>}
       {adding && <Dialog title="Open a project" onClose={() => setAdding(false)}><ProjectForm onDone={(path) => { setFolder(path); setAdding(false); }} /></Dialog>}
     </section>
   );

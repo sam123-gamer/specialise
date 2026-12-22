@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { DnsFields, DnsRecord } from "../../shared/types.ts";
-import { absolute, bySets, list, plainValue, relative, request, str, wireValue } from "./kit.ts";
+import { absolute, bySets, list, paged, plainValue, relative, request, str, swap, wireValue } from "./kit.ts";
 import type { Credential, DnsApi, ZoneRef } from "./types.ts";
 
 const rec = (id: string, type: string, name: string, content: string, ttl: number, priority?: number | null): DnsRecord => ({
@@ -23,13 +23,23 @@ const vercel: Make = ({ secret, base = "https://api.vercel.com", team }) => {
   const body = (zone: ZoneRef, f: DnsFields) => ({ name: relative(f.name, zone.name, ""), type: f.type, value: f.content, ttl: Math.max(f.ttl === 1 ? 60 : f.ttl, 60), ...(f.type === "MX" ? { mxPriority: f.priority ?? 10 } : {}) });
   const one = (zone: ZoneRef, row: Record<string, unknown>) =>
     rec(str(row.id ?? row.uid), str(row.type), absolute(str(row.name), zone.name), str(row.value), Number(row.ttl ?? 60), typeof row.mxPriority === "number" ? row.mxPriority : null);
+  // Vercel pages by time: `pagination.next` is passed back as `until`.
+  const every = (path: string, key: string) => {
+    let until = "";
+    return paged("Vercel", async () => {
+      const answer = await call("GET", `${path}?limit=100${until}`);
+      const next = z.object({ pagination: z.object({ next: z.number().nullish() }) }).safeParse(answer).data?.pagination.next;
+      until = `&until=${next}`;
+      return { rows: list("Vercel", answer, key), more: typeof next === "number" };
+    });
+  };
   return {
     changes: "steps",
     async zones() {
-      return list("Vercel", await call("GET", "/v5/domains?limit=100"), "domains").map((d) => ({ id: str(d.name), name: str(d.name), status: "active", account: team ?? "" }));
+      return (await every("/v5/domains", "domains")).map((d) => ({ id: str(d.name), name: str(d.name), status: "active", account: team ?? "" }));
     },
     async records(zone) {
-      return list("Vercel", await call("GET", `/v4/domains/${encodeURIComponent(zone.name)}/records?limit=100`), "records").map((row) => one(zone, row));
+      return (await every(`/v4/domains/${encodeURIComponent(zone.name)}/records`, "records")).map((row) => one(zone, row));
     },
     async add(zone, f) {
       const { uid } = z.object({ uid: z.string() }).parse(await call("POST", `/v2/domains/${encodeURIComponent(zone.name)}/records`, body(zone, f)));
@@ -60,10 +70,9 @@ const netlify: Make = ({ secret, base = "https://api.netlify.com/api/v1" }) => {
     async add(zone, f) {
       return one(z.record(z.string(), z.unknown()).parse(await call("POST", `/dns_zones/${encodeURIComponent(zone.id)}/dns_records`, body(f))));
     },
-    // Netlify has no way to change a record, so a change is a delete and an add.
+    // Netlify has no way to change a record, so a change is an add and a delete.
     async edit(zone, record, f) {
-      await api.remove(zone, record);
-      return api.add(zone, f);
+      return swap(record, f, { add: (next) => api.add(zone, next), remove: (old) => api.remove(zone, old) });
     },
     async remove(zone, record) {
       await call("DELETE", `/dns_zones/${encodeURIComponent(zone.id)}/dns_records/${encodeURIComponent(record.id)}`);
@@ -81,13 +90,18 @@ const digitalocean: Make = ({ secret, base = "https://api.digitalocean.com/v2" }
     const content = ["CNAME", "MX", "NS"].includes(type) ? (data === "@" ? zone.name : data.includes(".") ? data.replace(/\.$/, "") : `${data}.${zone.name}`) : data;
     return rec(str(row.id), type, absolute(str(row.name), zone.name), content, Number(row.ttl ?? 1800), typeof row.priority === "number" ? row.priority : null);
   };
+  const every = (path: string, key: string) => paged("DigitalOcean", async (page) => {
+    const answer = await call("GET", `${path}?per_page=200&page=${page}`);
+    const next = z.object({ links: z.object({ pages: z.object({ next: z.string() }) }) }).safeParse(answer).success;
+    return { rows: list("DigitalOcean", answer, key), more: next };
+  });
   return {
     changes: "steps",
     async zones() {
-      return list("DigitalOcean", await call("GET", "/domains?per_page=200"), "domains").map((d) => ({ id: str(d.name), name: str(d.name), status: "active", account: "" }));
+      return (await every("/domains", "domains")).map((d) => ({ id: str(d.name), name: str(d.name), status: "active", account: "" }));
     },
     async records(zone) {
-      return list("DigitalOcean", await call("GET", `/domains/${encodeURIComponent(zone.name)}/records?per_page=200`), "domain_records").map((row) => one(zone, row));
+      return (await every(`/domains/${encodeURIComponent(zone.name)}/records`, "domain_records")).map((row) => one(zone, row));
     },
     async add(zone, f) {
       const { domain_record } = z.object({ domain_record: z.record(z.string(), z.unknown()) }).parse(await call("POST", `/domains/${encodeURIComponent(zone.name)}/records`, body(zone, f)));
@@ -113,7 +127,12 @@ const porkbun: Make = ({ secret, base = "https://api.porkbun.com/api/json/v3" })
   return {
     changes: "steps",
     async zones() {
-      return list("Porkbun", await call("/domain/listAll"), "domains").map((d) => ({ id: str(d.domain), name: str(d.domain), status: str(d.status).toLowerCase() || "active", account: "" }));
+      // Porkbun hands over domains 1000 at a time.
+      const domains = await paged("Porkbun", async (page) => {
+        const rows = list("Porkbun", await call("/domain/listAll", { start: String((page - 1) * 1000) }), "domains");
+        return { rows, more: rows.length === 1000 };
+      });
+      return domains.map((d) => ({ id: str(d.domain), name: str(d.domain), status: str(d.status).toLowerCase() || "active", account: "" }));
     },
     async records(zone) {
       return list("Porkbun", await call(`/dns/retrieve/${encodeURIComponent(zone.name)}`), "records").map(one);
@@ -139,13 +158,18 @@ const dnsimple: Make = ({ secret, base = "https://api.dnsimple.com/v2" }) => {
   const body = (zone: ZoneRef, f: DnsFields) => ({ name: relative(f.name, zone.name, ""), type: f.type, content: f.content, ttl: ttlAtLeast(f.ttl, 60), ...(f.type === "MX" ? { priority: f.priority ?? 10 } : {}) });
   const one = (zone: ZoneRef, row: Record<string, unknown>) => rec(str(row.id), str(row.type), absolute(str(row.name), zone.name), str(row.content), Number(row.ttl ?? 3600), typeof row.priority === "number" ? row.priority : null);
   const records = async (zone: ZoneRef) => `/${await acct()}/zones/${encodeURIComponent(zone.name)}/records`;
+  const every = (path: string) => paged("DNSimple", async (page) => {
+    const answer = await call("GET", `${path}?per_page=100&page=${page}`);
+    const total = z.object({ pagination: z.object({ total_pages: z.number() }) }).safeParse(answer).data?.pagination.total_pages ?? 1;
+    return { rows: list("DNSimple", answer, "data"), more: page < total };
+  });
   return {
     changes: "steps",
     async zones() {
-      return list("DNSimple", await call("GET", `/${await acct()}/zones?per_page=100`), "data").map((d) => ({ id: str(d.name), name: str(d.name), status: "active", account: "" }));
+      return (await every(`/${await acct()}/zones`)).map((d) => ({ id: str(d.name), name: str(d.name), status: "active", account: "" }));
     },
     async records(zone) {
-      return list("DNSimple", await call("GET", `${await records(zone)}?per_page=100`), "data").map((row) => one(zone, row));
+      return (await every(await records(zone))).map((row) => one(zone, row));
     },
     async add(zone, f) {
       return one(zone, z.object({ data: z.record(z.string(), z.unknown()) }).parse(await call("POST", await records(zone), body(zone, f))).data);
@@ -169,7 +193,11 @@ const bunny: Make = ({ secret, base = "https://api.bunny.net" }) => {
   return {
     changes: "steps",
     async zones() {
-      return list("Bunny", await call("GET", "/dnszone?perPage=1000"), "Items").map((d) => ({ id: str(d.Id), name: str(d.Domain), status: "active", account: "" }));
+      const zones = await paged("Bunny", async (page) => {
+        const answer = await call("GET", `/dnszone?page=${page}&perPage=1000`);
+        return { rows: list("Bunny", answer, "Items"), more: z.object({ HasMoreItems: z.literal(true) }).safeParse(answer).success };
+      });
+      return zones.map((d) => ({ id: str(d.Id), name: str(d.Domain), status: "active", account: "" }));
     },
     async records(zone) {
       return list("Bunny", await call("GET", `/dnszone/${encodeURIComponent(zone.id)}`), "Records").map((row) => one(zone, row));
@@ -244,14 +272,19 @@ const gandi: Make = ({ secret, base = "https://api.gandi.net/v5/livedns" }) => {
 const hetzner: Make = ({ secret, base = "https://api.hetzner.cloud/v1" }) => {
   const call = (method: string, path: string, json?: unknown) => request("Hetzner", base, path, { method, headers: { authorization: `Bearer ${secret}` }, ...(json === undefined ? {} : { json }) });
   const at = (zone: ZoneRef, name: string, type: string) => `/zones/${encodeURIComponent(zone.id)}/rrsets/${encodeURIComponent(relative(name, zone.name))}/${type}`;
+  const every = (path: string, key: string) => paged("Hetzner", async (page) => {
+    const answer = await call("GET", `${path}?per_page=100&page=${page}`);
+    const next = z.object({ meta: z.object({ pagination: z.object({ next_page: z.number() }) }) }).safeParse(answer).success;
+    return { rows: list("Hetzner", answer, key), more: next };
+  });
   return {
     changes: "steps",
     async zones() {
-      return list("Hetzner", await call("GET", "/zones?per_page=100"), "zones").map((d) => ({ id: str(d.id), name: str(d.name), status: str(d.status) || "active", account: "" }));
+      return (await every("/zones", "zones")).map((d) => ({ id: str(d.id), name: str(d.name), status: str(d.status) || "active", account: "" }));
     },
     ...bySets({
       async read(zone) {
-        return list("Hetzner", await call("GET", `/zones/${encodeURIComponent(zone.id)}/rrsets?per_page=100`), "rrsets").map((s) => ({
+        return (await every(`/zones/${encodeURIComponent(zone.id)}/rrsets`, "rrsets")).map((s) => ({
           name: absolute(str(s.name), zone.name), type: str(s.type), ttl: Number(s.ttl ?? 3600),
           values: z.array(z.object({ value: z.string() })).catch([]).parse(s.records).map(({ value }) => plainValue(str(s.type), value)),
         }));

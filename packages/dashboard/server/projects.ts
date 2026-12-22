@@ -3,7 +3,7 @@ import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, resolve } from "node:path";
 import { promisify } from "node:util";
-import { Workspace } from "@specialise/engine";
+import { commandEnvironment, Workspace } from "@specialise/engine";
 
 const run = promisify(execFile);
 const MAX_VIEW = 500_000;
@@ -51,11 +51,22 @@ export interface Change { path: string; state: "new" | "changed" | "deleted"; di
 
 /** What's different from the last commit. A project can set Git up to run programs, so those settings are turned off. */
 export async function gitChanges(folder: string): Promise<{ branch: string | null; changes: Change[] }> {
+  const options = { cwd: folder, maxBuffer: 20_000_000, timeout: 20_000 };
+  // Git gets the same filtered environment as an agent's commands, so no key of ours can reach anything it starts.
+  const env = commandEnvironment();
+  // A repository's own filter drivers are programs that status and diff would run, so they're blanked. The user's global ones stay.
+  const filters = await run("git", ["config", "--show-scope", "--name-only", "--get-regexp", "^filter\\."], { ...options, env })
+    .then(({ stdout }) => stdout, () => "");
+  const names = new Set(filters.split("\n").flatMap((line) => /^(?:local|worktree)\tfilter\.(.+)\.[^.]+$/.exec(line)?.[1] ?? []));
+  // Passed through the environment because a driver's name may contain "=", which -c can't express.
+  const blanks = [...names].flatMap((name) => ["clean", "smudge", "process", "required"].map((key) => [`filter.${name}.${key}`, key === "required" ? "false" : ""] as const));
+  blanks.forEach(([key, value], index) => { env[`GIT_CONFIG_KEY_${index}`] = key; env[`GIT_CONFIG_VALUE_${index}`] = value; });
+  env.GIT_CONFIG_COUNT = String(blanks.length);
   const git = async (...args: string[]) =>
-    (await run("git", ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", ...args], { cwd: folder, maxBuffer: 20_000_000, timeout: 20_000 })).stdout;
+    (await run("git", ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", ...args], { ...options, env })).stdout;
   let status: string;
   try {
-    status = await git("status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--", ".");
+    status = await git("status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=dirty", "--", ".");
   } catch {
     return { branch: null, changes: [] };
   }
@@ -69,7 +80,7 @@ export async function gitChanges(folder: string): Promise<{ branch: string | nul
       const { text, note } = await viewFile(folder, path).catch(() => ({ text: null, note: "Couldn't read this file." }));
       return { path, state: "new", diff: text === null ? note ?? "" : text.split("\n").map((line) => `+${line}`).join("\n") };
     }
-    const diff = await git("diff", "HEAD", "--no-ext-diff", "--no-textconv", "--no-color", "--", path).catch(() => "");
+    const diff = await git("diff", "HEAD", "--no-ext-diff", "--no-textconv", "--no-color", "--ignore-submodules=dirty", "--", path).catch(() => "");
     const start = diff.indexOf("\n@@");
     return { path, state: code.includes("D") ? "deleted" : code.includes("A") ? "new" : "changed", diff: start === -1 ? "" : diff.slice(start + 1) };
   }));

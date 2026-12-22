@@ -106,9 +106,21 @@ function MoreMenu({ id, running }: { id: string; running: boolean }) {
   const [open, setOpen] = useState(false);
   const [sure, setSure] = useState(false);
   const close = () => { setOpen(false); setSure(false); };
+  const menu = useRef<HTMLDivElement>(null);
+  // Not on blur: Safari doesn't focus a pressed button, so the menu would close before the press landed.
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: PointerEvent) => { if (event.target instanceof Node && !menu.current?.contains(event.target)) close(); };
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") close(); };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [open]);
   return (
-    <div className="more-menu" onKeyDown={(event) => { if (event.key === "Escape" && open) { event.stopPropagation(); close(); } }}
-      onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) close(); }}>
+    <div className="more-menu" ref={menu} onKeyDown={(event) => { if (event.key === "Escape" && open) { event.stopPropagation(); close(); } }}>
       <Button kind="quiet" aria-label="More" aria-haspopup="true" aria-expanded={open} onClick={() => (open ? close() : setOpen(true))}><Icon name="more" /></Button>
       {open && (
         <div className="pop more" role="group" aria-label="More">

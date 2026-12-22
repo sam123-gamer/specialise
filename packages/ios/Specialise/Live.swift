@@ -53,10 +53,22 @@ private struct TopRow: View {
       Mark(size: 34)
       Text("SPECIALISE").font(Theme.display(.subheadline)).tracking(0.5).lineLimit(1).minimumScaleFactor(0.5)
       Spacer()
+      if client.isDemo {
+        Text("Demo").font(.caption.weight(.bold)).lineLimit(1).fixedSize()
+          .padding(.horizontal, 10).padding(.vertical, 5)
+          .foregroundStyle(Theme.blue)
+          .background(Theme.blue.opacity(0.15), in: Capsule())
+          .overlay(Capsule().strokeBorder(Theme.blue.opacity(0.4)))
+          .accessibilityLabel("Demo mode, showing sample data")
+      }
       Menu {
         Button("Refresh", systemImage: "arrow.clockwise") { Task { await client.refresh() } }
-        Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right") { Task { await client.signOut() } }
-        Button("Use another Mac", systemImage: "desktopcomputer", role: .destructive) { leaving = true }
+        if client.isDemo {
+          Button("Exit demo", systemImage: "xmark.circle") { client.endDemo() }
+        } else {
+          Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right") { Task { await client.signOut() } }
+          Button("Use another Mac", systemImage: "desktopcomputer", role: .destructive) { leaving = true }
+        }
       } label: {
         Image(systemName: "ellipsis").font(.headline).frame(width: min(button, 64), height: min(button, 64))
           .background(Theme.card, in: Circle()).overlay(Circle().strokeBorder(Theme.line))
@@ -549,7 +561,8 @@ func ago(_ date: Date) -> String {
   return "\(Int(seconds / 86_400))d"
 }
 
-func compact(_ n: Int) -> String { n.formatted(.number.notation(.compactName)) }
+/// Token counts in K and M everywhere, as developers read them (not lakh or crore).
+func compact(_ n: Int) -> String { n.formatted(.number.notation(.compactName).locale(Locale(identifier: "en_US"))) }
 func bytes(_ n: Double) -> String { n >= 1e12 ? String(format: "%.1f TB", n / 1e12) : "\(Int((n / 1e9).rounded())) GB" }
 /// Like the dashboard: 288 B/s, 43 KB/s, 2.7 MB/s.
 func rate(_ n: Double) -> String { n < 1000 ? "\(Int(n)) B/s" : n < 1_000_000 ? "\(Int(n / 1000)) KB/s" : String(format: "%.1f MB/s", n / 1_000_000) }

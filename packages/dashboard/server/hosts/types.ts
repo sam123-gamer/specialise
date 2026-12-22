@@ -14,6 +14,24 @@ export interface DnsApi {
   remove(zone: ZoneRef, record: DnsRecord): Promise<void>;
 }
 
+/**
+ * A change that took more than one call and didn't finish. It says where things really stand:
+ * the old record was put back (as `record`), is gone, or is still there beside the new one (`record`).
+ */
+export class PartialChange extends Error {
+  readonly state: "restored" | "gone" | "both";
+  readonly record: DnsRecord | null;
+  constructor(state: PartialChange["state"], record: DnsRecord | null, why: unknown) {
+    const said = why instanceof Error ? why.message : String(why);
+    const now = state === "restored" ? "The old record was deleted and then put back."
+      : state === "gone" ? "The old record was deleted and couldn't be put back."
+      : "The new record was added, but the old one couldn't be deleted, so both exist.";
+    super(`${said} ${now}`);
+    this.state = state;
+    this.record = record;
+  }
+}
+
 /** A way to read a provider: `secret` is the token, `base` the API address. */
 export interface Credential { secret: string; base?: string | undefined; team?: string | null }
 

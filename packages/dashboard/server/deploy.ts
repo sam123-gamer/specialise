@@ -32,6 +32,18 @@ const method = <S extends z.ZodType, R>(input: S, run: (input: z.infer<S>) => R 
 const Provider = z.enum(["cloudflare", "vercel", "netlify", "surge", "firebase", "fly", "railway"]);
 const Name = z.string().regex(/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/, "Use small letters, numbers and dashes, such as my-site");
 
+/** Deploys still running, by app database, so closing the app can end them. */
+const active = new WeakMap<object, Map<AbortController, Promise<unknown>>>();
+
+/** Stops every running deploy and waits (briefly) for its processes to end. */
+export async function stopDeploys(store: object, ms = 5000): Promise<void> {
+  const running = [...(active.get(store) ?? [])];
+  for (const [stop] of running) stop.abort();
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([Promise.all(running.map(([, ended]) => ended)), new Promise<void>((resolve) => { timer = setTimeout(resolve, ms); })]);
+  clearTimeout(timer);
+}
+
 const runnerOf = (id: string): Runner => {
   const found = RUNNERS[id];
   if (!found) throw new Error("That provider can't deploy from here.");
@@ -180,12 +192,15 @@ export function deployMethods(app: App, now: () => number = Date.now) {
       busy.add(session.folder);
       const stop = session.stop = new AbortController();
       const run: DeployRun = session.run = { provider, name, production, state: "running", lines: [] };
-      void perform(session, run, build || undefined, output ?? session.detected.output, stop).catch((error: unknown) => {
+      const running = active.get(app.store) ?? new Map<AbortController, Promise<unknown>>();
+      active.set(app.store, running);
+      const ended = perform(session, run, build || undefined, output ?? session.detected.output, stop).catch((error: unknown) => {
         busy.delete(session.folder);
         session.stop = null;
         run.state = "failed";
         app.broadcast({ type: "deploy", session: id, state: "failed", line: error instanceof Error ? error.message : String(error) });
-      });
+      }).finally(() => running.delete(stop));
+      running.set(stop, ended);
       return { state: "running" as const };
     }),
     cancelDeploy: method(z.object({ id: z.string() }), ({ id }) => find(id).stop?.abort()),

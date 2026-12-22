@@ -82,15 +82,23 @@ export async function start(): Promise<void> {
   const mine = run += 1;
   current?.abort();
   set({ connection: "starting" });
+  let failed = 0;
   while (mine === run) {
     const controller = current = new AbortController();
     try {
       await follow(() => {
         refresh().then(() => {
           if (mine !== run) return;
+          failed = 0;
           set({ connection: "open" });
           tell("reconnected");
-        }, () => {}); // A failed first load shows up as the connection dropping, or as signing out.
+        }, (error: unknown) => {
+          // Signing out ends the run by itself. Anything else drops this connection, so the loop tries again.
+          if (mine !== run || controller.signal.aborted) return;
+          failed += 1;
+          if (failed === 3) toast(messageOf(error), true);
+          controller.abort();
+        });
       }, receive, controller.signal);
     } catch (error) {
       if (mine !== run) return;
@@ -144,6 +152,16 @@ export async function attempt(work: () => Promise<unknown>, done?: string): Prom
     toast(messageOf(error), true);
     return false;
   }
+}
+
+/**
+ * A tab for an address that isn't known yet. Call it straight from the click, as a browser blocks one opened
+ * after waiting. It can be blocked even so, which is why the address is always shown as a link too.
+ */
+export function openLater(): { show(url: string): void; close(): void } {
+  const tab = window.open("", "_blank");
+  if (tab) tab.opener = null; // "noopener" would hand back nothing to steer, so the tie is cut here.
+  return { show: (url) => { if (tab) tab.location.replace(url); }, close: () => tab?.close() };
 }
 
 /** Loads something, and loads it again whenever it changes. Old results stay on screen meanwhile. */

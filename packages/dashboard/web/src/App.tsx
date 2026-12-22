@@ -85,9 +85,8 @@ export function App() {
     return (
       <main className="shut">
         <Mark />
-        <h1>Open SPECIALISE from the terminal</h1>
-        <p>Each time it starts, it makes a new private link. Run this in the project, then open the link it shows.</p>
-        <pre className="command">npm run dashboard</pre>
+        <h1>Open SPECIALISE again</h1>
+        <p>Open the SPECIALISE app again, or run <code>specialise</code> in a terminal. If it's already running, stop it first (Ctrl+C), then start it again to get a new private link.</p>
       </main>
     );
   }
