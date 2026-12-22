@@ -127,10 +127,6 @@ section>h2,.section-head{margin-bottom:12px}
 :root[data-desktop] .shut{-webkit-app-region:drag}
 :root[data-desktop] .shut :is(a,button,pre){-webkit-app-region:no-drag}
 
-@media (prefers-reduced-transparency:no-preference){
-  .menu{background:var(--glass);backdrop-filter:saturate(180%) blur(24px)}
-}
-
 /* Phones and narrow windows: the sidebar becomes a top row of icons, with the current place named. */
 @media (max-width:900px){
   .app{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}

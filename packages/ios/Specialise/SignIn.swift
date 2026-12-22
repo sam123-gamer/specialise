@@ -11,6 +11,7 @@ struct ConnectView: View {
   @State private var busy = false
   @State private var problem: String?
   @State private var pasting = false
+  @Namespace private var glass
   @ScaledMetric private var badge: CGFloat = 24
 
   var body: some View {
@@ -20,7 +21,7 @@ struct ConnectView: View {
         if let forgotten = client.forgotten {
           Label(forgotten, systemImage: "iphone.slash").font(.subheadline).foregroundStyle(Theme.amber)
             .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.amber.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .glassCard(cornerRadius: 14, tint: Theme.amber.opacity(0.12))
         }
         VStack(alignment: .leading, spacing: 10) {
           Text("Your agents,\nlive on your phone.").font(Theme.display(.title)).fixedSize(horizontal: false, vertical: true)
@@ -63,7 +64,7 @@ struct ConnectView: View {
         Button("Open Settings", systemImage: "gear") {
           if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
         }
-        .font(.subheadline).buttonStyle(.bordered)
+        .font(.subheadline).glassButton(radius: 12)
       } else if nearby.macs.isEmpty {
         Text("Looking on this Wi-Fi… Your Mac shows up here once you choose Pair a phone on it.")
           .font(.footnote).foregroundStyle(Theme.quiet)
@@ -89,41 +90,51 @@ struct ConnectView: View {
             if mac.id != nearby.macs.last?.id { Divider().overlay(Theme.line).padding(.leading, 56) }
           }
         }
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Theme.line))
+        .glassCard(cornerRadius: 18)
         if let picked {
           Text("On \(picked.name), open Account → Your phone → Pair a phone, then scan the QR code with this iPhone's Camera.")
             .font(.subheadline).padding(14).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.blue.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .glassCard(cornerRadius: 14, tint: Theme.blue.opacity(0.18))
         }
       }
     }
     .animation(.snappy, value: nearby.macs)
   }
 
-  @ViewBuilder private var paste: some View {
-    if pasting {
-      VStack(alignment: .leading, spacing: 10) {
-        HStack(spacing: 10) {
-          TextField("Link", text: $text, prompt: Text("specialise://pair?… or http://…/#key=…").foregroundStyle(.white.opacity(0.6)))
-            .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-            .font(.system(.footnote, design: .monospaced)).submitLabel(.go).onSubmit(go)
-            .padding(14).background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.line))
-            .accessibilityLabel("Link from your Mac")
-          PasteButton(payloadType: String.self) { strings in
-            if let first = strings.first { text = first; go() }
+  /// The link opens into the field's panel as one piece of glass.
+  private var paste: some View {
+    GlassGroup(spacing: 12) {
+      if pasting {
+        VStack(alignment: .leading, spacing: 10) {
+          HStack(spacing: 10) {
+            TextField("Link", text: $text, prompt: Text("specialise://pair?… or http://…/#key=…").foregroundStyle(.white.opacity(0.6)))
+              .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+              .font(.system(.footnote, design: .monospaced)).submitLabel(.go).onSubmit(go)
+              .padding(14).background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+              .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.line))
+              .accessibilityLabel("Link from your Mac")
+            PasteButton(payloadType: String.self) { strings in
+              if let first = strings.first { text = first; go() }
+            }
+            .labelStyle(.iconOnly).buttonBorderShape(.roundedRectangle(radius: 14))
           }
-          .labelStyle(.iconOnly).buttonBorderShape(.roundedRectangle(radius: 14))
+          Button("Connect", action: go).glassButton(prominent: true, radius: 12)
+            .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
         }
-        Button("Connect", action: go).buttonStyle(.borderedProminent).buttonBorderShape(.roundedRectangle(radius: 12))
-          .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
+        .padding(12)
+        .glassCard(cornerRadius: 22)
+        .glassMorphID("paste", in: glass)
+      } else {
+        Button { withAnimation(.snappy) { pasting = true } } label: {
+          Label("Paste a link instead", systemImage: "link").font(.subheadline)
+            .foregroundStyle(Theme.quiet)
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .contentShape(Capsule())
+            .glassPill(interactive: true)
+            .glassMorphID("paste", in: glass)
+        }
+        .buttonStyle(.plain)
       }
-    } else {
-      Button { withAnimation(.snappy) { pasting = true } } label: {
-        Label("Paste a link instead", systemImage: "link").font(.subheadline)
-      }
-      .foregroundStyle(Theme.quiet)
     }
   }
 
@@ -132,7 +143,7 @@ struct ConnectView: View {
       Button { client.startDemo() } label: {
         Text("Try the demo").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 8)
       }
-      .buttonStyle(.bordered).buttonBorderShape(.roundedRectangle(radius: 14))
+      .glassButton(radius: 14)
       .disabled(busy)
       Text("Sample data, no Mac needed.").font(.footnote).foregroundStyle(Theme.quiet)
     }
@@ -164,7 +175,7 @@ struct Busy: View {
     ZStack {
       Color.black.opacity(0.5).ignoresSafeArea()
       VStack(spacing: 12) { ProgressView().controlSize(.large); Text(text).font(.subheadline) }
-        .padding(24).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .padding(24).glassCard(cornerRadius: 20)
     }
     .accessibilityAddTraits(.isModal)
   }
@@ -215,7 +226,7 @@ struct SignInView: View {
           HStack { if busy { ProgressView().tint(.white) }; Text(challenge == nil ? "Sign in" : "Continue") }
             .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 14)
         }
-        .buttonStyle(.borderedProminent).buttonBorderShape(.roundedRectangle(radius: 14)).disabled(busy)
+        .glassButton(prominent: true, radius: 14).disabled(busy)
         if let sent { Text(sent).font(.footnote).foregroundStyle(Theme.green) }
         HStack {
           if let challenge, !challenge.app {
@@ -290,18 +301,34 @@ struct SignInView: View {
 
 private struct Box: ViewModifier {
   func body(content: Content) -> some View {
-    content.padding(14).background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-      .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.line))
+    content.padding(14).glassCard(cornerRadius: 14)
   }
 }
 
-/// The page's one soft glow, as on the dashboard.
+/// The page's soft glow, as on the dashboard, with slowly drifting colour for the glass to bend.
 struct Glow: View {
+  @Environment(\.accessibilityReduceMotion) private var still
+
   var body: some View {
-    ZStack {
-      Color.black
-      RadialGradient(colors: [Theme.blue.opacity(0.22), .clear], center: .top, startRadius: 0, endRadius: 420).offset(y: -120)
+    TimelineView(.animation(minimumInterval: 1 / 20, paused: still)) { timeline in
+      let t = still ? 0 : timeline.date.timeIntervalSinceReferenceDate
+      ZStack {
+        Color.black
+        RadialGradient(colors: [Theme.blue.opacity(0.22), .clear], center: .top, startRadius: 0, endRadius: 420).offset(y: -120)
+        field(Theme.blue.opacity(0.2), size: 420, x: -150 + 50 * sin(t / 7), y: -60 + 60 * cos(t / 9))
+        field(Color.indigo.opacity(0.26), size: 480, x: 160 + 60 * cos(t / 11), y: 130 + 70 * sin(t / 8))
+        field(Color.teal.opacity(0.14), size: 440, x: -90 + 70 * cos(t / 10), y: 340 + 50 * sin(t / 12))
+      }
     }
     .ignoresSafeArea()
+    .accessibilityHidden(true)
+  }
+
+  private func field(_ color: Color, size: CGFloat, x: Double, y: Double) -> some View {
+    // Overlaid on a clear layer, so a field wider than the screen never widens it.
+    Color.clear.overlay {
+      Circle().fill(RadialGradient(colors: [color, .clear], center: .center, startRadius: 0, endRadius: size / 2))
+        .frame(width: size, height: size).offset(x: x, y: y)
+    }
   }
 }

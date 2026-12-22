@@ -1,0 +1,84 @@
+/* Liquid glass. Tokens are in tokens.css, the pointer highlight and lens in glass.ts. Imported last, so it
+   wins ties with the flat surfaces it replaces. Three levels, each a class that existing parts share:
+   .glass (regular: cards), .glass-thick (floating over content), .glass-pill (segmented controls and tabs).
+   Rows and cells never get their own glass; they sit plain on their card. */
+
+/* What the glass picks up: soft colour drifting behind everything. Gradients, not filter:blur, so only
+   the transform moves. */
+body{background:transparent}
+.ambient{position:fixed;inset:0;z-index:-1;overflow:hidden;pointer-events:none}
+.ambient i{position:absolute;width:70vmax;height:70vmax;border-radius:50%;background:radial-gradient(closest-side,var(--ambient-1),transparent)}
+.ambient i:nth-child(1){left:-28vmax;top:-22vmax}
+.ambient i:nth-child(2){right:-26vmax;top:-8vmax;background:radial-gradient(closest-side,var(--ambient-2),transparent)}
+.ambient i:nth-child(3){left:18vw;bottom:-42vmax;background:radial-gradient(closest-side,var(--ambient-3),transparent)}
+@media (prefers-reduced-motion:no-preference){
+  .ambient i{animation:drift 46s ease-in-out infinite alternate}
+  .ambient i:nth-child(2){animation-duration:58s;animation-direction:alternate-reverse}
+  .ambient i:nth-child(3){animation-duration:70s}
+}
+@keyframes drift{to{transform:translate(9vmax,6vmax) scale(1.12)}}
+.glass-defs{position:absolute;pointer-events:none}
+/* The full-page surfaces let it through. */
+.app,.shut,.auth,.deploy-flow-shell,.thread{background:transparent}
+.onboarding{background:radial-gradient(60vmax 60vmax at 0 0,var(--ambient-1),transparent 60%),radial-gradient(60vmax 60vmax at 100% 10%,var(--ambient-2),transparent 60%),radial-gradient(70vmax 50vmax at 40% 100%,var(--ambient-3),transparent 65%),var(--ground)}
+
+/* Regular. No backdrop-filter: only the soft ambient colour is behind these, so a blur would cost
+   frames and change nothing. */
+:is(.glass,.card,.rows,.boxed,.empty,.checklist,.acct,.records,.connect-intro,.bench-index,.bench-panel,.approval){background-color:var(--glass-card);box-shadow:var(--glass-rim),var(--glass-shadow)}
+.built-in .rows{box-shadow:none}
+.new-task:focus-within{box-shadow:0 0 0 3px var(--tint),var(--glass-rim)}
+
+/* Chrome: the frame around the work. */
+.rail{background:var(--glass-chrome);box-shadow:var(--glass-rim)}
+.bar{background:var(--glass-bar);box-shadow:var(--glass-rim)}
+.side{background:var(--glass-chrome);box-shadow:var(--glass-rim)}
+.ob-foot{background:var(--glass-chrome)}
+/* In a narrow chat the panel floats over the thread, so it frosts what it covers. */
+@container chatmain (max-width:819px){
+  .side{background:var(--glass-thick);backdrop-filter:var(--glass-filter-thick);box-shadow:var(--glass-rim),var(--shadow-pop)}
+}
+
+/* Thick: overlays. */
+:is(.glass-thick,dialog,.menu,.pop,.toast,.draft-bar,.auth-card,.ob-card){background-color:var(--glass-thick);-webkit-backdrop-filter:var(--glass-filter-thick);backdrop-filter:var(--glass-filter-thick);box-shadow:var(--glass-rim),var(--shadow-pop)}
+.toast{color:var(--ink)}
+.toast .button.quiet:hover:not(:disabled,[aria-disabled=true]){background-color:var(--hover)}
+.ob-card{align-self:flex-start;max-width:616px;padding:28px;border-radius:var(--radius-l)}
+.ob-card.wide{max-width:776px}
+@media (max-width:520px){.ob-card{padding:18px 16px}}
+/* The message box frosts from a layer behind it. A filter on the box itself would stop its own menus
+   from seeing the thread they open over. */
+.composer{position:relative;isolation:isolate;background:transparent;box-shadow:var(--shadow-pop)}
+.composer::before{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;background:var(--glass-thick);-webkit-backdrop-filter:var(--glass-filter-thick);backdrop-filter:var(--glass-filter-thick);box-shadow:var(--glass-rim);pointer-events:none}
+/* The lens goes last: Chromium drops the whole frost when url() comes first. Its blur is lighter, or the bend can't be seen. */
+@supports (backdrop-filter:url(#glass-lens)){
+  @media (prefers-reduced-transparency:no-preference) and (prefers-contrast:no-preference){
+    :root[data-lens] :is(.glass-thick,dialog,.menu,.pop,.toast,.draft-bar),:root[data-lens] .composer::before{backdrop-filter:blur(10px) saturate(190%) url(#glass-lens)}
+  }
+}
+
+/* Pills: segmented controls and tabs. */
+.glass-pill{border-radius:var(--pill)}
+:is(.glass-pill,.choice,.segmented,.panel-tabs){background-color:var(--glass-well);box-shadow:var(--glass-rim)}
+.panel-tabs{padding:3px;border-radius:var(--radius-m)}
+.choice input:checked+span,.segmented button[aria-pressed=true],.panel-tabs button[aria-selected=true]{box-shadow:var(--glass-rim),0 1px 3px rgba(0,0,0,.16)}
+/* The jump bar stays put while the page scrolls under it, so it frosts. */
+.jump{background:var(--glass-thick);-webkit-backdrop-filter:var(--glass-filter);backdrop-filter:var(--glass-filter);box-shadow:var(--glass-rim),var(--glass-shadow)}
+
+/* Liquid: a press that gives, a lens sheen, and a light that follows the pointer. */
+@property --mx{syntax:"<length-percentage>";inherits:false;initial-value:50%}
+@property --my{syntax:"<length-percentage>";inherits:false;initial-value:0%}
+.button,.picker,.send,.round,.plus-button,.choice span,.segmented button{transition:transform .25s var(--spring),background-color .15s var(--ease),border-color .15s var(--ease),color .15s var(--ease),box-shadow .15s var(--ease),opacity .15s var(--ease)}
+:is(.round,.plus-button,.segmented button):active:not(:disabled),.choice label:active span{transform:scale(.97)}
+.button:not(.solid,.quiet,[aria-pressed=true]){box-shadow:var(--glass-rim)}
+@media (forced-colors:none){
+  /* !important: the hover and theme rules use the background shorthand, which would wipe these layers. */
+  :is(.button,.picker):not(.quiet,.solid,:disabled,[aria-disabled=true]){background-image:var(--glass-sheen)!important}
+  .button.solid:not(:disabled,[aria-disabled=true]){background-image:var(--glass-sheen-solid),var(--gradient-accent)!important}
+  .button.solid:hover:not(:disabled,[aria-disabled=true]){background-image:var(--glass-sheen-solid),var(--gradient-accent-hover)!important}
+  @media (hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference){
+    :is(.card,.glass,.glass-pill):not(.gradient-edge):hover{background-image:radial-gradient(260px circle at var(--mx) var(--my),var(--glass-light),transparent 70%)}
+    :is(.button,.picker):not(.solid,:disabled,[aria-disabled=true]):hover{background-image:radial-gradient(90px circle at var(--mx) var(--my),var(--glass-light),transparent),var(--glass-sheen)!important}
+    .button.solid:hover:not(:disabled,[aria-disabled=true]){background-image:radial-gradient(90px circle at var(--mx) var(--my),var(--glass-light-solid),transparent),var(--glass-sheen-solid),var(--gradient-accent-hover)!important}
+    .send:hover:not(:disabled,[aria-disabled=true]){background:radial-gradient(40px circle at var(--mx) var(--my),var(--glass-light-solid),transparent),var(--gradient-accent-hover)}
+  }
+}

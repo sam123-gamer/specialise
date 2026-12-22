@@ -27,14 +27,14 @@
 <p class="sr" id="asked" role="status" aria-live="polite"></p>
 <div id="coat" aria-hidden="true"></div>
 
-<aside class="ask" id="ask" hidden aria-labelledby="askT">
+<aside class="ask glass glass-dark" id="ask" hidden aria-labelledby="askT">
   <p class="ask-t" id="askT">The Painter needs your approval</p>
   <p>Which colour should the page be? It stays in plain primer until you choose.</p>
   <div class="swatches" role="group" aria-label="Page colour"></div>
   <button type="button" class="later" id="later">Decide later</button>
 </aside>
 
-<div class="dock" role="group" aria-label="Build controls">
+<div class="dock glass glass-dark" role="group" aria-label="Build controls">
   <button type="button" data-act="pause">Pause</button>
   <button type="button" data-act="speed" aria-label="Build speed, 1x">1x</button>
   <button type="button" data-act="tour" aria-pressed="false">Tour</button>
@@ -44,20 +44,21 @@
 
 <main id="main">
 
+<!-- Sits outside the hero so it can stick for the whole page -->
+<header class="nav">
+  <a class="brand" href="#top" data-b><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="15"/><path d="M7 16h18M16 7v18"/></svg>Specialise</a>
+  <nav aria-label="Main">
+    <a href="#specialists" data-b>Specialists</a>
+    <a href="#builder" data-b>Build an agent</a>
+    <a href="#orchestration" data-b>Orchestration</a>
+    <a href="#control" data-b>Control</a>
+    <a href="#demo" data-b>Live demo</a>
+    <a href="#install" data-b>Install</a>
+  </nav>
+</header>
+
 <!-- Hero -->
 <section class="hero" id="top" data-scene="hero">
-  <header class="nav">
-    <a class="brand" href="#top" data-b><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="15"/><path d="M7 16h18M16 7v18"/></svg>Specialise</a>
-    <nav aria-label="Main">
-      <a href="#specialists" data-b>Specialists</a>
-      <a href="#builder" data-b>Build an agent</a>
-      <a href="#orchestration" data-b>Orchestration</a>
-      <a href="#control" data-b>Control</a>
-      <a href="#demo" data-b>Live demo</a>
-      <a href="#install" data-b>Install</a>
-    </nav>
-  </header>
-
   <div class="wordwrap"><p class="word" data-b aria-label="Specialise"><span aria-hidden="true">SPECIALISE</span></p></div>
 
   <div class="hero-grid">
@@ -65,12 +66,12 @@
       <h1 data-b>One AI can answer a question. A specialised workforce can accomplish an objective.</h1>
       <p class="lede" data-b>Specialise is where you create AI agents, give each one a job, and supervise the work they do together. A crew of them is building this page now.</p>
       <div class="cta">
-        <a class="btn solid" href="#builder" data-b>Build an agent</a>
-        <a class="btn" href="#install" data-b>Install Specialise</a>
+        <a class="btn solid glass glass-flat glass-clear" href="#builder" data-b>Build an agent</a>
+        <a class="btn glass glass-flat glass-clear" href="#install" data-b>Install Specialise</a>
       </div>
     </div>
 
-    <div class="plate board" id="board" data-b>
+    <div class="plate board glass" id="board" data-b>
       <h2>On this job now</h2>
       <ul id="roster">
         <li data-kind="tape"><i></i><b>Surveyor</b><span>Off shift</span></li>
@@ -92,27 +93,27 @@
     <p class="sub" data-b>Every agent gets its own instructions, abilities, tools and manner. These are the roles most teams fill first.</p>
   </div>
   <div class="wall">
-    <article class="plate spec s1" data-b>
+    <article class="plate spec s1 glass" data-b>
       <svg viewBox="0 0 96 96" aria-hidden="true"><circle class="f1" cx="40" cy="40" r="27"/><circle class="f0" cx="40" cy="40" r="18"/><path class="l" d="M30 38a11 11 0 0 1 9-9"/><path class="f2" d="m58 65 7-7 22 22a5 5 0 0 1-7 7z"/></svg>
       <h3>Research</h3>
       <p>Finds sources, checks them against each other and writes down what holds up.</p>
     </article>
-    <article class="plate spec s2" data-b>
+    <article class="plate spec s2 glass" data-b>
       <svg viewBox="0 0 96 96" aria-hidden="true"><path class="f3" d="M60 10a22 22 0 0 0-19 32L11 72a9 9 0 0 0 13 13l30-30a22 22 0 0 0 31-26L71 42l-14-3-3-14 14-13a22 22 0 0 0-8-2z"/><circle class="f0" cx="19" cy="77" r="4"/></svg>
       <h3>Development</h3>
       <p>Writes the code, runs the tests and explains what changed.</p>
     </article>
-    <article class="plate spec s3" data-b>
+    <article class="plate spec s3 glass" data-b>
       <svg viewBox="0 0 96 96" aria-hidden="true"><path class="l" d="M22 66a40 40 0 0 0 52 0"/><path class="f4" d="m44 24-24 62 4 1 29-58zM52 24l24 62-4 1-29-58z"/><circle class="f1" cx="48" cy="22" r="10"/><path class="f2" d="M45 5h6v9h-6z"/></svg>
       <h3>Design</h3>
       <p>Turns a brief into layouts, then keeps every screen consistent.</p>
     </article>
-    <article class="plate spec s4" data-b>
+    <article class="plate spec s4 glass" data-b>
       <svg viewBox="0 0 96 96" aria-hidden="true"><path class="f2" d="M28 56h14l6 28H36z"/><path class="f1" d="M14 36h24l38-22v66L38 60H14a4 4 0 0 1-4-4V40a4 4 0 0 1 4-4z"/><path class="l" d="M38 36v24M84 38a12 12 0 0 1 0 18"/></svg>
       <h3>Marketing</h3>
       <p>Plans the campaign, drafts for each channel and holds everything until you say publish.</p>
     </article>
-    <article class="plate spec s5" data-b>
+    <article class="plate spec s5 glass" data-b>
       <svg viewBox="0 0 96 96" aria-hidden="true"><path class="f4" d="M8 22h80v14H8z"/><path class="f4" d="M8 22h14v50L8 60z"/><path class="f1" d="M48 16h26v26H62v30L48 60z"/><path class="l" d="M30 22v6M36 22v6M42 22v6M80 22v6"/></svg>
       <h3>Analysis</h3>
       <p>Measures what happened, says how sure it is and flags the numbers that look wrong.</p>
@@ -127,25 +128,25 @@
     <p class="sub" data-b>Choose a speciality, a manner and some tools. The nameplate shows the agent you’d get.</p>
   </div>
   <div class="bench">
-    <form class="plate form" id="agentForm" data-b>
+    <form class="plate form glass" id="agentForm" data-b>
       <label class="field"><span class="lab">Name</span><input id="aName" type="text" value="Juniper" maxlength="18" autocomplete="off" aria-describedby="nameHint"><span class="hint" id="nameHint">Up to 18 characters</span></label>
       <fieldset class="field"><legend class="lab">Speciality</legend><div class="opts">
-        <label><input type="radio" name="spec" value="Research" checked><span>Research</span></label>
-        <label><input type="radio" name="spec" value="Development"><span>Development</span></label>
-        <label><input type="radio" name="spec" value="Design"><span>Design</span></label>
-        <label><input type="radio" name="spec" value="Marketing"><span>Marketing</span></label>
-        <label><input type="radio" name="spec" value="Analysis"><span>Analysis</span></label>
+        <label><input type="radio" name="spec" value="Research" checked><span class="glass glass-inset glass-lightpill">Research</span></label>
+        <label><input type="radio" name="spec" value="Development"><span class="glass glass-inset glass-lightpill">Development</span></label>
+        <label><input type="radio" name="spec" value="Design"><span class="glass glass-inset glass-lightpill">Design</span></label>
+        <label><input type="radio" name="spec" value="Marketing"><span class="glass glass-inset glass-lightpill">Marketing</span></label>
+        <label><input type="radio" name="spec" value="Analysis"><span class="glass glass-inset glass-lightpill">Analysis</span></label>
       </div></fieldset>
       <fieldset class="field"><legend class="lab">Manner</legend><div class="opts">
-        <label><input type="radio" name="manner" value="Careful" checked><span>Careful</span></label>
-        <label><input type="radio" name="manner" value="Direct"><span>Direct</span></label>
-        <label><input type="radio" name="manner" value="Curious"><span>Curious</span></label>
+        <label><input type="radio" name="manner" value="Careful" checked><span class="glass glass-inset glass-lightpill">Careful</span></label>
+        <label><input type="radio" name="manner" value="Direct"><span class="glass glass-inset glass-lightpill">Direct</span></label>
+        <label><input type="radio" name="manner" value="Curious"><span class="glass glass-inset glass-lightpill">Curious</span></label>
       </div></fieldset>
       <fieldset class="field"><legend class="lab">Tools</legend><div class="opts">
-        <label><input type="checkbox" name="tool" value="APIs"><span>APIs</span></label>
-        <label><input type="checkbox" name="tool" value="Applications"><span>Applications</span></label>
-        <label><input type="checkbox" name="tool" value="Files" checked><span>Files</span></label>
-        <label><input type="checkbox" name="tool" value="External services"><span>External services</span></label>
+        <label><input type="checkbox" name="tool" value="APIs"><span class="glass glass-inset glass-lightpill">APIs</span></label>
+        <label><input type="checkbox" name="tool" value="Applications"><span class="glass glass-inset glass-lightpill">Applications</span></label>
+        <label><input type="checkbox" name="tool" value="Files" checked><span class="glass glass-inset glass-lightpill">Files</span></label>
+        <label><input type="checkbox" name="tool" value="External services"><span class="glass glass-inset glass-lightpill">External services</span></label>
       </div></fieldset>
       <label class="field"><span class="lab">Asks you before</span><select id="aAsk">
         <option value="sharing anything outside the team">Sharing anything outside the team</option>
@@ -155,12 +156,12 @@
       </select></label>
     </form>
     <div class="right">
-      <div class="plate badge" id="badge" data-b aria-live="polite">
+      <div class="plate badge glass" id="badge" data-b aria-live="polite">
         <p class="b-name" id="bName">Juniper</p>
         <p class="b-role" id="bRole">Research agent</p>
         <p class="b-text" id="bText"></p>
       </div>
-      <button class="btn solid" id="hire" type="button" data-b>Add to crew</button>
+      <button class="btn solid glass glass-flat glass-clear" id="hire" type="button" data-b>Add to crew</button>
       <p class="hint crew-note" id="crewNote" role="status" aria-live="polite"></p>
       <div class="rail" data-b><p id="railEmpty">Agents you add are screwed to this rail.</p><ul id="crewList" aria-label="Your crew"></ul></div>
     </div>
@@ -192,12 +193,12 @@
     <p class="sub" data-b>You can watch progress as it happens and read back what each agent did. Important actions wait for your approval.</p>
   </div>
   <div class="ctrl">
-    <div class="plate log" data-b>
+    <div class="plate log glass" data-b>
       <h3>Execution history</h3>
       <p>This is the real record of how this page was built for you.</p>
       <ol id="log"></ol>
     </div>
-    <div class="plate sign" data-b>
+    <div class="plate sign glass" data-b>
       <h3>Your approvals</h3>
       <p id="signText">The Painter can’t start until you choose a colour.</p>
       <div class="swatches" role="group" aria-label="Page colour"></div>
@@ -209,10 +210,10 @@
       <p class="sub" data-b>Agents work through the tools you connect, and only those.</p>
     </div>
     <ul class="plugs">
-      <li data-b><span>APIs</span></li>
-      <li data-b><span>Applications</span></li>
-      <li data-b><span>Files</span></li>
-      <li data-b><span>External services</span></li>
+      <li data-b><span class="glass">APIs</span></li>
+      <li data-b><span class="glass">Applications</span></li>
+      <li data-b><span class="glass">Files</span></li>
+      <li data-b><span class="glass">External services</span></li>
     </ul>
   </div>
 </section>
@@ -224,7 +225,7 @@
     <p class="sub">Pick an agent, watch its task stream in, then approve the step it’s waiting on. This is a simulation: nothing runs on your computer.</p>
   </div>
   <noscript><p>The live demo needs JavaScript.</p></noscript>
-  <div class="cc rv" id="cc">
+  <div class="cc rv glass glass-dark" id="cc">
     <div class="cc-bar">
       <dl class="cc-stats">
         <div><dt>Working</dt><dd data-stat="working">0</dd></div>
@@ -233,8 +234,8 @@
         <div><dt>Tokens</dt><dd data-stat="tokens">0</dd></div>
       </dl>
       <div class="cc-tools">
-        <button type="button" data-demo="pause" aria-pressed="false">Pause demo</button>
-        <button type="button" data-demo="restart">Restart</button>
+        <button type="button" class="glass glass-inset" data-demo="pause" aria-pressed="false">Pause demo</button>
+        <button type="button" class="glass glass-inset" data-demo="restart">Restart</button>
       </div>
     </div>
     <div class="cc-main">
@@ -243,11 +244,11 @@
         <div class="cc-task"><h3 id="ccTask">Loading</h3><span id="ccCount">0 tokens</span></div>
         <ol class="cc-steps" id="ccSteps"></ol>
         <pre class="cc-out" id="ccOut" tabindex="0" aria-label="Task output"></pre>
-        <div class="cc-gate" id="ccGate">
+        <div class="cc-gate glass glass-inset" id="ccGate">
           <p id="ccGateText">No approval needed yet.</p>
           <div>
-            <button type="button" class="ok" data-demo="approve" hidden>Approve</button>
-            <button type="button" data-demo="reject" hidden>Send back</button>
+            <button type="button" class="ok glass glass-inset" data-demo="approve" hidden>Approve</button>
+            <button type="button" class="glass glass-inset" data-demo="reject" hidden>Send back</button>
           </div>
         </div>
       </div>
@@ -278,16 +279,16 @@
 
 <!-- iPhone teaser -->
 <section class="sec" id="iphone" aria-labelledby="iphone-title">
-  <div class="phone-card rv">
+  <div class="phone-card rv glass">
     <div>
-      <p class="tagline">Coming to iPhone</p>
+      <p class="tagline glass glass-flat">Coming to iPhone</p>
       <h2 class="h" id="iphone-title">Your crew, in your pocket</h2>
       <p>Sign in with your SPECIALISE account and see live stats from your phone: who’s working, what’s finished and what’s waiting for you.</p>
       <p class="note">Not released yet. The screen shown is a design preview fed by the demo above.</p>
     </div>
     <div class="phone" aria-hidden="true">
       <div class="screen">
-        <p class="ph-time">Specialise<span>Live</span></p>
+        <p class="ph-time">Specialise<span class="glass glass-inset">Live</span></p>
         <div class="ph-big"><b data-stat="tokens">0</b><span>tokens today</span></div>
         <div class="ph-row"><div><b data-stat="working">0</b><span>working</span></div><div><b data-stat="waiting">0</b><span>need you</span></div><div><b data-stat="steps">0</b><span>steps</span></div></div>
         <ul id="phList"></ul>
@@ -303,15 +304,15 @@
     <p class="req">Needs Node.js 24 or newer.</p>
     <div class="cmd">
       <p class="cmd-lab">Run it once</p>
-      <div class="cmd-row"><code id="cmd-npx">npx specialise</code><button type="button" class="copy" data-copy="cmd-npx" aria-label="Copy the npx command">Copy</button></div>
+      <div class="cmd-row glass glass-inset"><code id="cmd-npx">npx specialise</code><button type="button" class="copy glass glass-flat" data-copy="cmd-npx" aria-label="Copy the npx command">Copy</button></div>
     </div>
     <div class="cmd">
       <p class="cmd-lab">Or install it for good</p>
-      <div class="cmd-row"><code id="cmd-npm">npm i -g specialise</code><button type="button" class="copy" data-copy="cmd-npm" aria-label="Copy the npm install command">Copy</button></div>
+      <div class="cmd-row glass glass-inset"><code id="cmd-npm">npm i -g specialise</code><button type="button" class="copy glass glass-flat" data-copy="cmd-npm" aria-label="Copy the npm install command">Copy</button></div>
     </div>
     <p class="sr" id="copySay" role="status"></p>
-    <a class="btn solid" download href="SPECIALISE-mac-arm64.zip">Download Mac preview</a>
-    <a class="btn" download href="specialise-source.zip">Download source</a>
+    <a class="btn solid glass glass-flat glass-clear" download href="SPECIALISE-mac-arm64.zip">Download Mac preview</a>
+    <a class="btn glass glass-flat glass-clear" download href="specialise-source.zip">Download source</a>
   </div>
   <div>
     <h3>Open the app</h3>
@@ -329,12 +330,15 @@ npm run app:install</code></pre>
 <section class="sec close" id="close" data-scene="close">
   <h2 class="h" data-b>You decide what needs doing. Your crew gets it done.</h2>
   <div class="cta">
-    <a class="btn solid" href="#builder" data-b>Build an agent</a>
-    <button class="btn" type="button" data-act="rebuild" data-b>Rebuild this page</button>
+    <a class="btn solid glass glass-flat glass-clear" href="#builder" data-b>Build an agent</a>
+    <button class="btn glass glass-flat glass-clear" type="button" data-act="rebuild" data-b>Rebuild this page</button>
   </div>
   <footer><span>Specialise</span><span>AI agent management and orchestration</span><a href="/privacy">Privacy</a></footer>
 </section>
 </main>
+
+<!-- Refraction for the menu bar, in browsers that can bend a backdrop -->
+<svg class="sr" width="0" height="0" aria-hidden="true" focusable="false"><filter id="liquid" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency="0.008 0.03" numOctaves="1" seed="7" result="noise"/><feGaussianBlur in="noise" stdDeviation="2" result="soft"/><feDisplacementMap in="SourceGraphic" in2="soft" scale="24" xChannelSelector="R" yChannelSelector="G"/></filter></svg>
 
 <div id="stage" aria-hidden="true"></div>
 <canvas id="dust" aria-hidden="true"></canvas>

@@ -18,7 +18,18 @@
   --solid:#1d1d1f; --on-solid:#f5f5f7;
   --good:#248a3d; --bad:#d70015; --bad-tint:rgba(215,0,21,.07);
   --added:rgba(36,138,61,.1); --added-ink:#1e7a35; --removed:rgba(215,0,21,.08); --removed-ink:#c00013;
-  --glass:rgba(255,255,255,.78); --scrim:rgba(0,0,0,.28);
+  --scrim:rgba(0,0,0,.28);
+  /* Liquid glass: regular (cards), chrome (sidebar, top bar, panels), thick (anything floating over content).
+     Fills stay opaque enough for 4.5:1 text. The rim is the specular edge; see glass.css. */
+  --glass-card:rgba(255,255,255,.74); --glass-chrome:rgba(245,245,247,.72); --glass-bar:rgba(255,255,255,.68);
+  --glass-thick:rgba(250,251,255,.82); --glass-well:rgba(118,118,128,.11);
+  --glass-filter:blur(20px) saturate(180%); --glass-filter-thick:blur(30px) saturate(190%);
+  --glass-rim:inset 0 1px 0 rgba(255,255,255,.95),inset 0 0 0 .5px rgba(255,255,255,.7),inset 0 -1px 0 rgba(0,0,0,.035);
+  --glass-shadow:0 1px 2px rgba(0,0,0,.04),0 8px 24px rgba(30,50,100,.06);
+  --glass-sheen:linear-gradient(180deg,rgba(255,255,255,.5),rgba(255,255,255,0) 48%,rgba(0,40,110,.035));
+  --glass-sheen-solid:linear-gradient(180deg,rgba(255,255,255,.14),rgba(255,255,255,0) 45%);
+  --glass-light:rgba(41,151,255,.075); --glass-light-solid:rgba(255,255,255,.2);
+  --ambient-1:rgba(41,151,255,.08); --ambient-2:rgba(125,92,255,.06); --ambient-3:rgba(40,190,200,.06);
   --shadow:0 1px 2px rgba(0,0,0,.04);
   --shadow-pop:0 0 0 1px rgba(0,0,0,.06),0 12px 40px rgba(0,0,0,.14);
 
@@ -54,11 +65,27 @@
   --solid:#f5f5f7; --on-solid:#1d1d1f;
   --good:#30d158; --bad:#ff453a; --bad-tint:rgba(255,69,58,.12);
   --added:rgba(48,209,88,.12); --added-ink:#30d158; --removed:rgba(255,69,58,.13); --removed-ink:#ff6961;
-  --glass:rgba(29,29,31,.8); --scrim:rgba(0,0,0,.6);
+  --scrim:rgba(0,0,0,.6);
+  --glass-card:rgba(40,40,44,.7); --glass-chrome:rgba(34,34,38,.7); --glass-bar:rgba(10,10,12,.62);
+  --glass-thick:rgba(38,38,43,.78); --glass-well:rgba(118,118,128,.26);
+  --glass-rim:inset 0 1px 0 rgba(255,255,255,.14),inset 0 0 0 .5px rgba(255,255,255,.09),inset 0 -1px 0 rgba(0,0,0,.35);
+  --glass-shadow:0 8px 24px rgba(0,0,0,.35);
+  --glass-sheen:linear-gradient(180deg,rgba(255,255,255,.09),rgba(255,255,255,0) 48%,rgba(255,255,255,.025));
+  --glass-light:rgba(255,255,255,.07);
+  --ambient-1:rgba(41,151,255,.18); --ambient-2:rgba(125,92,255,.13); --ambient-3:rgba(40,190,200,.11);
   --shadow:none;
   --shadow-pop:0 0 0 1px rgba(255,255,255,.08),0 16px 48px rgba(0,0,0,.6);
   --gradient-edge:linear-gradient(120deg,#2997ff,#0066cc 55%,#3a3a3c);
   --glow:radial-gradient(closest-side,rgba(41,151,255,.24),rgba(0,102,204,.09) 55%,transparent);
   --bevel:inset 0 1px 0 rgba(255,255,255,.2),0 1px 2px rgba(0,0,0,.5);
   color-scheme:dark;
+}
+
+/* Solid surfaces for people who ask for less see-through. :root:root outranks the dark block above. */
+@media (prefers-reduced-transparency:reduce),(prefers-contrast:more){
+  :root:root{
+    --glass-card:var(--card); --glass-chrome:var(--side); --glass-bar:var(--bar); --glass-thick:var(--card); --glass-well:var(--well);
+    --glass-filter:none; --glass-filter-thick:none; --glass-sheen:linear-gradient(transparent,transparent);
+    --ambient-1:transparent; --ambient-2:transparent; --ambient-3:transparent;
+  }
 }

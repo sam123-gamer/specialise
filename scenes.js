@@ -92,7 +92,7 @@
         x0 = edge(); await j.tw(420 * GLIDE, e => put(x0 + 260 * e), ease.in); hook.el.remove(); rope.remove();
       })();
 
-      const nav = j.wait(250).then(() => j.knock($$('.nav [data-b]', s), ham, { say: 'Knocking in the menu', travel: 130, base: 48 })).then(() => ham.leave());
+      const nav = j.wait(250).then(() => j.knock($$('.nav [data-b]'), ham, { say: 'Knocking in the menu', travel: 130, base: 48 })).then(() => ham.leave());
       const text = j.wait(700).then(async () => { await j.write($('h1'), wr, { say: 'Writing the headline' }); await j.write($('.lede'), wr, { words: true, say: 'Writing the introduction' }); wr.leave(); });
       const bd = (async () => {
         await j.wait(500); const m = await j.measure(board, tape, { say: 'Measuring for this board' }); tape.leave();
@@ -198,6 +198,8 @@
   }
   function start(sec, still) {
     if (state.has(sec)) return; const j = new Job(sec); state.set(sec, j); j.after = () => done(sec);
+    // the menu sits outside the hero, so finishing the hero has to finish it too
+    if (sec.id === 'top') j.undo.push(() => $$('.nav [data-b]').forEach(e => j.done(e)));
     if (calm || skipping || still) return j.finish();
     if (sec.id === 'top') note('You', 'Opened the page');
     scenes[sec.dataset.scene](j, sec).then(() => j.finish());
@@ -218,7 +220,7 @@
     }), { rootMargin: '0px 0px -28% 0px' }); secs.forEach(s => io.observe(s));
   }
   /* keyboard users can tab ahead of the crew */
-  document.addEventListener('focusin', e => { const sec = e.target.closest?.('[data-scene]'); if (!sec || !e.target.matches(':focus-visible')) return; start(sec); const j = state.get(sec); if (j instanceof Job && e.target.closest('[data-b]:not(.built)')) j.finish(); });
+  document.addEventListener('focusin', e => { const sec = e.target.closest?.('.nav') ? $('#top') : e.target.closest?.('[data-scene]'); if (!sec || !e.target.matches(':focus-visible')) return; start(sec); const j = state.get(sec); if (j instanceof Job && e.target.closest('[data-b]:not(.built)')) j.finish(); });
 
   /* ---------- controls ---------- */
   const act = n => $(`.dock [data-act=${n}]`);
@@ -355,7 +357,7 @@
   const set = (el, t) => { if (el.textContent !== t) el.textContent = t; };
 
   const tabs = AGENTS.map((a, i) => {
-    const b = document.createElement('button'); b.type = 'button'; b.role = 'tab'; b.id = 'ccTab' + i; b.setAttribute('aria-controls', 'ccPanel');
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'glass glass-inset'; b.role = 'tab'; b.id = 'ccTab' + i; b.setAttribute('aria-controls', 'ccPanel');
     b.innerHTML = `<i aria-hidden="true"></i><b>${a.name}</b><small></small>`;
     b.onclick = () => select(i); list.append(b); return b;
   });
@@ -401,7 +403,7 @@
     else if (!d.approved && d.step >= 2) { const n = d.step >= 3 ? 2 : 1; if (n !== rel) { rel = n; deployment(); } }
   }
   function deployment() {
-    stages.forEach((li, n) => { li.className = n < rel ? 'ok' : n === rel && rel ? 'now' : ''; });
+    stages.forEach((li, n) => { li.classList.toggle('ok', n < rel); li.classList.toggle('now', n === rel && rel > 0); });
     deploy.classList.toggle('live', rel === 4);
     set($('#ccDeployText'), rel === 4 ? 'Deploy succeeded: live' : agents[0].approved ? 'Deploy: releasing' : rel === 2 ? 'Deploy: ready for your approval' : 'Deploy: waiting for Development');
   }
@@ -448,4 +450,35 @@
   new IntersectionObserver(([e]) => { visible = e.isIntersecting; run(); }).observe($('#cc'));
   new IntersectionObserver(([e]) => { if (e.isIntersecting && !timer && !paused && agents.every(a => !a.tokens)) for (let i = 0; i < 40; i++) tick(); }).observe($('#iphone'));
   document.addEventListener('visibilitychange', run);
+})();
+
+/* ---------- liquid glass: the menu turns to glass, light follows the pointer ---------- */
+(() => {
+  const root = document.documentElement, nav = document.querySelector('.nav'), cc = document.getElementById('cc');
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
+  /* Safari and Firefox accept url() in backdrop-filter but draw nothing, so @supports alone isn't enough */
+  if (navigator.userAgentData) root.classList.add('refract');
+
+  const stick = () => { const on = scrollY > 4; nav.classList.toggle('glass', on); nav.classList.toggle('stuck', on); };
+  addEventListener('scroll', stick, { passive: true }); stick();
+
+  const level = () => { cc.style.removeProperty('--rx'); cc.style.removeProperty('--ry'); };
+  let last = null, frame = 0;
+  function shine() {
+    frame = 0; if (!last) return;
+    const { target, clientX: x, clientY: y } = last, pane = target.closest?.('.glass');
+    if (pane) { const r = pane.getBoundingClientRect(); pane.style.setProperty('--mx', x - r.left + 'px'); pane.style.setProperty('--my', y - r.top + 'px'); }
+    /* the demo window leans a little, but holds still over anything you might press */
+    if (!cc.contains(target)) return level();
+    if (target.closest('button,pre')) return;
+    const r = cc.getBoundingClientRect();
+    cc.style.setProperty('--ry', ((x - r.left) / r.width - .5) * 2 + 'deg');
+    cc.style.setProperty('--rx', (.5 - (y - r.top) / r.height) * 1.6 + 'deg');
+  }
+  document.addEventListener('pointermove', e => {
+    if (e.pointerType === 'touch' || calm.matches) return;
+    last = e; if (!frame) frame = requestAnimationFrame(shine);
+  }, { passive: true });
+  document.documentElement.addEventListener('pointerleave', () => { last = null; level(); });
+  calm.addEventListener?.('change', level);
 })();

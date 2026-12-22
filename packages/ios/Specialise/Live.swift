@@ -49,31 +49,33 @@ private struct TopRow: View {
   @ScaledMetric private var button: CGFloat = 40
 
   var body: some View {
-    HStack {
-      Mark(size: 34)
-      Text("SPECIALISE").font(Theme.display(.subheadline)).tracking(0.5).lineLimit(1).minimumScaleFactor(0.5)
-      Spacer()
-      if client.isDemo {
-        Text("Demo").font(.caption.weight(.bold)).lineLimit(1).fixedSize()
-          .padding(.horizontal, 10).padding(.vertical, 5)
-          .foregroundStyle(Theme.blue)
-          .background(Theme.blue.opacity(0.15), in: Capsule())
-          .overlay(Capsule().strokeBorder(Theme.blue.opacity(0.4)))
-          .accessibilityLabel("Demo mode, showing sample data")
-      }
-      Menu {
-        Button("Refresh", systemImage: "arrow.clockwise") { Task { await client.refresh() } }
+    GlassGroup {
+      HStack {
+        Mark(size: 34)
+        Text("SPECIALISE").font(Theme.display(.subheadline)).tracking(0.5).lineLimit(1).minimumScaleFactor(0.5)
+        Spacer()
         if client.isDemo {
-          Button("Exit demo", systemImage: "xmark.circle") { client.endDemo() }
-        } else {
-          Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right") { Task { await client.signOut() } }
-          Button("Use another Mac", systemImage: "desktopcomputer", role: .destructive) { leaving = true }
+          Text("Demo").font(.caption.weight(.bold)).lineLimit(1).fixedSize()
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .foregroundStyle(Theme.blue)
+            .glassPill(tint: Theme.blue.opacity(0.18))
+            .accessibilityLabel("Demo mode, showing sample data")
         }
-      } label: {
-        Image(systemName: "ellipsis").font(.headline).frame(width: min(button, 64), height: min(button, 64))
-          .background(Theme.card, in: Circle()).overlay(Circle().strokeBorder(Theme.line))
+        Menu {
+          Button("Refresh", systemImage: "arrow.clockwise") { Task { await client.refresh() } }
+          if client.isDemo {
+            Button("Exit demo", systemImage: "xmark.circle") { client.endDemo() }
+          } else {
+            Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right") { Task { await client.signOut() } }
+            Button("Use another Mac", systemImage: "desktopcomputer", role: .destructive) { leaving = true }
+          }
+        } label: {
+          Image(systemName: "ellipsis").font(.headline).frame(width: min(button, 64), height: min(button, 64))
+            .contentShape(Circle())
+        }
+        .glassSurface(in: Circle(), interactive: true)
+        .accessibilityLabel("More")
       }
-      .accessibilityLabel("More")
     }
     .padding(.top, 8)
     .alert("Use another Mac?", isPresented: $leaving) {
@@ -129,7 +131,7 @@ private struct Notice: View {
   var body: some View {
     Label(text, systemImage: "wifi.exclamationmark").font(.footnote).foregroundStyle(Theme.amber)
       .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-      .background(Theme.amber.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+      .glassCard(cornerRadius: 14, tint: Theme.amber.opacity(0.12))
   }
 }
 
@@ -143,15 +145,17 @@ private struct Stats: View {
     let running = client.chats.filter(\.running).count
     let tokens = (client.today?.tokensIn ?? 0) + (client.today?.tokensOut ?? 0)
     // One column at the accessibility text sizes, so nothing is squeezed.
-    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: type.isAccessibilitySize ? 1 : 2), spacing: 12) {
-      Tile(title: "Working now", value: "\(running)", icon: "cpu", tint: running > 0 ? Theme.green : Theme.blue,
-           note: running == 0 ? "All quiet" : running == 1 ? "1 agent" : "\(running) agents")
-      Tile(title: "Needs you", value: "\(client.approvals.count)", icon: "hand.raised.fill",
-           tint: client.approvals.isEmpty ? Theme.blue : Theme.amber, note: client.approvals.isEmpty ? "Nothing waiting" : "Answer below")
-      Tile(title: "Tasks today", value: "\(client.today?.runs ?? 0)", icon: "bolt.fill", tint: Theme.blue,
-           note: "\(client.today?.finished ?? 0) finished")
-      Tile(title: "Tokens today", value: compact(tokens), icon: "square.stack.3d.up.fill", tint: Theme.blue,
-           note: tokens == 0 ? "None so far" : "\(compact(client.today?.tokensOut ?? 0)) written")
+    GlassGroup {
+      LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: type.isAccessibilitySize ? 1 : 2), spacing: 12) {
+        Tile(title: "Working now", value: "\(running)", icon: "cpu", tint: running > 0 ? Theme.green : Theme.blue,
+             note: running == 0 ? "All quiet" : running == 1 ? "1 agent" : "\(running) agents")
+        Tile(title: "Needs you", value: "\(client.approvals.count)", icon: "hand.raised.fill",
+             tint: client.approvals.isEmpty ? Theme.blue : Theme.amber, note: client.approvals.isEmpty ? "Nothing waiting" : "Answer below")
+        Tile(title: "Tasks today", value: "\(client.today?.runs ?? 0)", icon: "bolt.fill", tint: Theme.blue,
+             note: "\(client.today?.finished ?? 0) finished")
+        Tile(title: "Tokens today", value: compact(tokens), icon: "square.stack.3d.up.fill", tint: Theme.blue,
+             note: tokens == 0 ? "None so far" : "\(compact(client.today?.tokensOut ?? 0)) written")
+      }
     }
   }
 }
@@ -172,8 +176,7 @@ private struct Tile: View {
     }
     .padding(14)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Theme.line))
+    .glassCard(cornerRadius: 20)
     .accessibilityElement(children: .ignore)
     .accessibilityLabel("\(title): \(value). \(note)")
   }
@@ -190,7 +193,7 @@ private struct NeedsYou: View {
       SectionTitle(text: "Needs you", count: client.approvals.count)
       ForEach(client.approvals) { approval in
         let chat = client.chats.first { $0.id == approval.chatId }
-        Card {
+        Card(tint: Theme.amber.opacity(0.16)) {
           VStack(alignment: .leading, spacing: 10) {
             Button { opened = approval } label: {
               VStack(alignment: .leading, spacing: 10) {
@@ -235,13 +238,15 @@ private struct Answers: View {
 
   var body: some View {
     let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
-    layout {
-      Button { answer(true) } label: { Text("Allow once").frame(maxWidth: .infinity) }
-        .buttonStyle(.borderedProminent)
-        .accessibilityLabel("Allow \(subject)")
-      Button { answer(false) } label: { Text("Don't allow").frame(maxWidth: .infinity) }
-        .buttonStyle(.bordered).tint(.white)
-        .accessibilityLabel("Don't allow \(subject)")
+    GlassGroup {
+      layout {
+        Button { answer(true) } label: { Text("Allow once").frame(maxWidth: .infinity) }
+          .glassButton(prominent: true, radius: 14)
+          .accessibilityLabel("Allow \(subject)")
+        Button { answer(false) } label: { Text("Don't allow").frame(maxWidth: .infinity).foregroundStyle(.white) }
+          .glassButton(radius: 14)
+          .accessibilityLabel("Don't allow \(subject)")
+      }
     }
     .controlSize(.large)
   }
@@ -280,13 +285,18 @@ private struct ApprovalSheet: View {
           if !approval.proposal.preview.isEmpty {
             Text(approval.proposal.preview).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
               .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-              .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+              .glassCard(cornerRadius: 12)
           }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
       }
-      .safeAreaInset(edge: .bottom) { Answers(approval: approval, done: { dismiss() }).padding(16).background(.black) }
+      .background(Glow())
+      // The request scrolls under the glass buttons, fading out so they stay readable.
+      .safeAreaInset(edge: .bottom) {
+        Answers(approval: approval, done: { dismiss() }).padding(16)
+          .background(LinearGradient(colors: [.black.opacity(0), .black.opacity(0.85)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
+      }
       .navigationTitle(verb(approval.proposal.action))
       .navigationBarTitleDisplayMode(.inline)
       .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
@@ -455,8 +465,7 @@ private struct Agents: View {
             if chat.id != client.chats.prefix(12).last?.id { Divider().overlay(Theme.line).padding(.leading, 40) }
           }
         }
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.line))
+        .glassCard(cornerRadius: 22)
         .animation(.snappy, value: client.chats)
       }
     }
@@ -545,7 +554,7 @@ private struct SectionTitle: View {
   var body: some View {
     HStack(spacing: 8) {
       Text(text).font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader)
-      if let count { Text("\(count)").font(.caption.weight(.bold)).padding(.horizontal, 8).padding(.vertical, 3).background(Theme.amber, in: Capsule()).foregroundStyle(.black) }
+      if let count { Text("\(count)").font(.caption.weight(.bold)).padding(.horizontal, 8).padding(.vertical, 3).glassPill(tint: Theme.amber.opacity(0.55)).foregroundStyle(.white) }
     }
     .padding(.top, 8)
   }

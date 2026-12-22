@@ -83,7 +83,6 @@
 .draft-dock{position:sticky;bottom:16px;z-index:3;margin-top:auto;padding-top:24px;display:grid;justify-items:center;pointer-events:none}
 .draft-bar{pointer-events:auto;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 24px;max-width:100%;padding:8px 8px 8px 18px;background:var(--card);border:1px solid var(--edge);border-radius:var(--radius-l);box-shadow:var(--shadow-pop);font-size:var(--text)}
 :root[data-theme=dark] .draft-bar{border-color:var(--pick)}
-@media (prefers-reduced-transparency:no-preference){.draft-bar{background:var(--glass);backdrop-filter:saturate(180%) blur(24px)}}
 .app:has(.draft-bar) .toasts{bottom:96px}
 @media (max-width:600px){
   .draft-bar{width:100%;padding:12px}
