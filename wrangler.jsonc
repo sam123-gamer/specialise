@@ -13,8 +13,12 @@
     "not_found_handling": "404-page"
   },
   "vars": {
-    "MAIL_FROM": "SPECIALISE <login@mail.theweblo.com>"
+    "MAIL_FROM": "SPECIALISE <login@mail.theweblo.com>",
+    // Resend's free plan sends 100 a day; past this, the app shows codes on the computer instead.
+    "MAIL_DAILY_CAP": "90"
   },
+  // Counts each day's emails for the cap.
+  "kv_namespaces": [{ "binding": "MAIL_COUNT", "id": "792970a930bd4c9a8a7657aa1ff7258d" }],
   "ratelimits": [
     { "name": "PER_RECIPIENT", "namespace_id": "4101", "simple": { "limit": 5, "period": 60 } },
     { "name": "PER_IP", "namespace_id": "4102", "simple": { "limit": 20, "period": 60 } }

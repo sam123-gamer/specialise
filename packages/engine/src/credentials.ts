@@ -1,5 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
+import { existsSync } from "node:fs";
 import { promisify } from "node:util";
 
 /** Keeps provider keys in the macOS keychain. Elsewhere they last until the app closes. */
@@ -63,8 +64,10 @@ class Keychain implements KeyStore {
     // Sent as input, because other programs can see a command's arguments.
     const child = spawn(SECURITY, ["-i"], { stdio: ["pipe", "ignore", "ignore"] });
     const closed = once(child, "close");
+    // A keychain dialog nobody answers must not hold the app up forever.
+    const timer = setTimeout(() => child.kill(), 15_000);
     child.stdin.end(`add-generic-password -U -s ${this.#service} -a ${account} -X ${Buffer.from(key).toString("hex")}\n`);
-    await closed;
+    await closed.finally(() => clearTimeout(timer));
   }
 }
 
@@ -76,8 +79,40 @@ class Memory implements KeyStore {
   async remove(providerId: string) { this.#keys.delete(providerId); }
 }
 
+/**
+ * Asks, without any dialog, whether this user has a keychain to save into. Without one (a fresh account, a
+ * service account, a sandbox with its own HOME) writing would make macOS ask "Keychain Not Found" on screen.
+ */
+async function hasKeychain(): Promise<boolean> {
+  try {
+    const { stdout } = await promisify(execFile)(SECURITY, ["default-keychain", "-d", "user"], { timeout: 5000 });
+    const path = stdout.trim().replace(/^"|"$/g, "");
+    return path !== "" && existsSync(path);
+  } catch {
+    return false;
+  }
+}
+
+/** The keychain when there is one; otherwise keys last until the app closes, and nothing pops up. */
+class Chosen implements KeyStore {
+  readonly #store: Promise<KeyStore>;
+  #permanent = true;
+
+  constructor(service: string) {
+    this.#store = hasKeychain().then((found) => {
+      this.#permanent = found;
+      return found ? new Keychain(service) : new Memory();
+    });
+  }
+
+  get permanent(): boolean { return this.#permanent; }
+  async get(providerId: string) { return (await this.#store).get(providerId); }
+  async set(providerId: string, key: string) { return (await this.#store).set(providerId, key); }
+  async remove(providerId: string) { return (await this.#store).remove(providerId); }
+}
+
 export const keyStore = (service = SERVICE): KeyStore =>
-  process.platform === "darwin" ? new Keychain(service) : new Memory();
+  process.platform === "darwin" ? new Chosen(service) : new Memory();
 
 /** Keys are plain visible characters. Anything else is usually a copying mistake. */
 export const looksLikeKey = (text: string): boolean => /^[\x21-\x7e]{8,4096}$/.test(text);

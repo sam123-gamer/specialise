@@ -4,6 +4,7 @@ import SwiftUI
 struct LiveView: View {
   @Environment(Client.self) private var client
   @Environment(\.scenePhase) private var scene
+  @State private var opened: Approval?
 
   var body: some View {
     NavigationStack {
@@ -12,9 +13,13 @@ struct LiveView: View {
           TopRow()
           Header()
           if let lost = client.lost { Notice(text: lost) }
-          Stats()
-          if !client.approvals.isEmpty { NeedsYou() }
-          MachineCard()
+          if client.stale, let heard = client.lastHeard {
+            Label("Last updated \(heard.formatted(date: .omitted, time: .shortened))", systemImage: "clock")
+              .font(.footnote).foregroundStyle(Theme.amber)
+          }
+          Stats().opacity(client.stale ? 0.5 : 1)
+          if !client.approvals.isEmpty { NeedsYou(opened: $opened) }
+          MachineCard().opacity(client.stale ? 0.5 : 1)
           Agents()
         }
         .padding(.horizontal, 16)
@@ -29,29 +34,42 @@ struct LiveView: View {
       .refreshable { await client.refresh() }
       .toolbar(.hidden, for: .navigationBar)
     }
+    .sheet(item: $opened) { ApprovalSheet(approval: $0) }
     .onAppear { client.start() }
-    .onChange(of: scene) { _, now in now == .active ? client.start() : client.stop() }
+    // Control Center and other brief interruptions are only "inactive": keep the stream open for those.
+    .onChange(of: scene) { _, now in
+      if now == .active { client.start() } else if now == .background { client.stop() }
+    }
   }
 }
 
 private struct TopRow: View {
   @Environment(Client.self) private var client
+  @State private var leaving = false
+  @ScaledMetric private var button: CGFloat = 40
+
   var body: some View {
     HStack {
       Mark(size: 34)
-      Text("SPECIALISE").font(.system(size: 15, weight: .heavy).width(.expanded)).tracking(0.5)
+      Text("SPECIALISE").font(Theme.display(.subheadline)).tracking(0.5).lineLimit(1).minimumScaleFactor(0.5)
       Spacer()
       Menu {
         Button("Refresh", systemImage: "arrow.clockwise") { Task { await client.refresh() } }
         Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right") { Task { await client.signOut() } }
-        Button("Use another Mac", systemImage: "desktopcomputer", role: .destructive) { client.forgetMac() }
+        Button("Use another Mac", systemImage: "desktopcomputer", role: .destructive) { leaving = true }
       } label: {
-        Image(systemName: "ellipsis").font(.headline).frame(width: 40, height: 40)
+        Image(systemName: "ellipsis").font(.headline).frame(width: min(button, 64), height: min(button, 64))
           .background(Theme.card, in: Circle()).overlay(Circle().strokeBorder(Theme.line))
       }
       .accessibilityLabel("More")
     }
     .padding(.top, 8)
+    .alert("Use another Mac?", isPresented: $leaving) {
+      Button("Use another Mac", role: .destructive) { client.forgetMac() }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text("This phone forgets \(client.mac ?? "this Mac"). You'll need to pair again to come back.")
+    }
   }
 }
 
@@ -60,7 +78,7 @@ private struct Header: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
-      Text(greeting).font(Theme.display(28)).lineLimit(2).minimumScaleFactor(0.7)
+      Text(greeting).font(Theme.display(.title)).minimumScaleFactor(0.7).accessibilityAddTraits(.isHeader)
       HStack(spacing: 8) {
         LiveDot(on: client.live)
         Text(client.live ? "Live from \(client.mac ?? "your Mac")" : "Connecting to \(client.mac ?? "your Mac")…")
@@ -82,10 +100,14 @@ private struct Header: View {
 private struct LiveDot: View {
   let on: Bool
   @State private var beat = false
+  @Environment(\.accessibilityReduceMotion) private var still
   var body: some View {
     Circle().fill(on ? Theme.green : Theme.amber).frame(width: 8, height: 8)
-      .background(Circle().fill((on ? Theme.green : Theme.amber).opacity(0.35)).scaleEffect(beat ? 2.6 : 1).opacity(beat ? 0 : 1))
-      .onAppear { withAnimation(.easeOut(duration: 1.6).repeatForever(autoreverses: false)) { beat = true } }
+      .background(Circle().fill((on ? Theme.green : Theme.amber).opacity(0.35)).scaleEffect(beat ? 2.6 : 1).opacity(still || beat ? 0 : 1))
+      .onAppear {
+        guard !still else { return }
+        withAnimation(.easeOut(duration: 1.6).repeatForever(autoreverses: false)) { beat = true }
+      }
       .accessibilityHidden(true)
   }
 }
@@ -103,42 +125,41 @@ private struct Notice: View {
 
 private struct Stats: View {
   @Environment(Client.self) private var client
+  @Environment(\.dynamicTypeSize) private var type
 
   var body: some View {
     let running = client.chats.filter(\.running).count
     let tokens = (client.today?.tokensIn ?? 0) + (client.today?.tokensOut ?? 0)
-    Grid(horizontalSpacing: 12, verticalSpacing: 12) {
-      GridRow {
-        Tile(title: "Working now", value: "\(running)", icon: "cpu", tint: running > 0 ? Theme.green : Theme.blue,
-             note: running == 0 ? "All quiet" : running == 1 ? "1 agent" : "\(running) agents")
-        Tile(title: "Needs you", value: "\(client.approvals.count)", icon: "hand.raised.fill",
-             tint: client.approvals.isEmpty ? Theme.blue : Theme.amber, note: client.approvals.isEmpty ? "Nothing waiting" : "Answer below")
-      }
-      GridRow {
-        Tile(title: "Tasks today", value: "\(client.today?.runs ?? 0)", icon: "bolt.fill", tint: Theme.blue,
-             note: "\(client.today?.finished ?? 0) finished")
-        Tile(title: "Tokens today", value: compact(tokens), icon: "square.stack.3d.up.fill", tint: Theme.blue,
-             note: tokens == 0 ? "None so far" : "\(compact(client.today?.tokensOut ?? 0)) written")
-      }
+    // One column at the accessibility text sizes, so nothing is squeezed.
+    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: type.isAccessibilitySize ? 1 : 2), spacing: 12) {
+      Tile(title: "Working now", value: "\(running)", icon: "cpu", tint: running > 0 ? Theme.green : Theme.blue,
+           note: running == 0 ? "All quiet" : running == 1 ? "1 agent" : "\(running) agents")
+      Tile(title: "Needs you", value: "\(client.approvals.count)", icon: "hand.raised.fill",
+           tint: client.approvals.isEmpty ? Theme.blue : Theme.amber, note: client.approvals.isEmpty ? "Nothing waiting" : "Answer below")
+      Tile(title: "Tasks today", value: "\(client.today?.runs ?? 0)", icon: "bolt.fill", tint: Theme.blue,
+           note: "\(client.today?.finished ?? 0) finished")
+      Tile(title: "Tokens today", value: compact(tokens), icon: "square.stack.3d.up.fill", tint: Theme.blue,
+           note: tokens == 0 ? "None so far" : "\(compact(client.today?.tokensOut ?? 0)) written")
     }
   }
 }
 
 private struct Tile: View {
   let title: String, value: String, icon: String, tint: Color, note: String
+  @ScaledMetric(relativeTo: .footnote) private var badge: CGFloat = 28
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
-      HStack {
+      HStack(alignment: .top) {
         Text(title).font(.footnote.weight(.medium)).foregroundStyle(Theme.quiet)
         Spacer()
         Image(systemName: icon).font(.footnote).foregroundStyle(tint)
-          .frame(width: 28, height: 28).background(tint.opacity(0.15), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+          .frame(width: badge, height: badge).background(tint.opacity(0.15), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
       }
-      Text(value).font(Theme.display(30)).contentTransition(.numericText()).animation(.snappy, value: value)
-      Text(note).font(.caption).foregroundStyle(Theme.quiet).lineLimit(1)
+      Text(value).font(Theme.display(.title)).lineLimit(1).minimumScaleFactor(0.5).contentTransition(.numericText()).animation(.snappy, value: value)
+      Text(note).font(.caption).foregroundStyle(Theme.quiet)
     }
     .padding(14)
-    .frame(maxWidth: .infinity, alignment: .leading)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Theme.line))
     .accessibilityElement(children: .ignore)
@@ -150,6 +171,7 @@ private struct Tile: View {
 
 private struct NeedsYou: View {
   @Environment(Client.self) private var client
+  @Binding var opened: Approval?
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
@@ -158,41 +180,120 @@ private struct NeedsYou: View {
         let chat = client.chats.first { $0.id == approval.chatId }
         Card {
           VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-              Text(verb(approval.proposal.action)).font(.headline)
-              Text(approval.proposal.target).font(.system(.subheadline, design: .monospaced)).foregroundStyle(Theme.blue).lineLimit(1).truncationMode(.middle)
+            Button { opened = approval } label: {
+              VStack(alignment: .leading, spacing: 10) {
+                ViewThatFits(in: .horizontal) {
+                  HStack(alignment: .firstTextBaseline) { heading(approval) }
+                  VStack(alignment: .leading, spacing: 4) { heading(approval) }
+                }
+                if let chat { Text(chat.title).font(.footnote).foregroundStyle(Theme.quiet).lineLimit(2) }
+                if !approval.proposal.preview.isEmpty {
+                  Text(approval.proposal.preview).font(.system(.caption, design: .monospaced)).lineLimit(6).multilineTextAlignment(.leading)
+                    .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                Label("See everything", systemImage: "arrow.up.left.and.arrow.down.right").font(.caption).foregroundStyle(Theme.blue)
+              }
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .contentShape(Rectangle())
             }
-            if let chat { Text(chat.title).font(.footnote).foregroundStyle(Theme.quiet).lineLimit(1) }
-            if !approval.proposal.preview.isEmpty {
-              Text(approval.proposal.preview).font(.system(.caption, design: .monospaced)).lineLimit(6)
-                .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            }
-            HStack(spacing: 10) {
-              Button { Task { await client.answer(approval, allow: true) } } label: { Text("Allow once").frame(maxWidth: .infinity) }
-                .buttonStyle(.borderedProminent)
-              Button { Task { await client.answer(approval, allow: false) } } label: { Text("Don't allow").frame(maxWidth: .infinity) }
-                .buttonStyle(.bordered).tint(.white)
-            }
-            .controlSize(.large)
-            .sensoryFeedback(.success, trigger: client.approvals.count)
+            .buttonStyle(.plain)
+            .accessibilityHint("Shows the full request")
+            Answers(approval: approval)
           }
         }
         .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity), removal: .scale(scale: 0.95).combined(with: .opacity)))
       }
     }
+    .sensoryFeedback(.success, trigger: client.approvals.count)
     .animation(.snappy, value: client.approvals)
   }
 
-  private func verb(_ action: String) -> String {
-    switch action {
-    case "edit": "Change"
-    case "command", "run": "Run"
-    case "read": "Read"
-    case "agent": "Start agent"
-    case "network", "fetch": "Open"
-    default: action.capitalized
+  @ViewBuilder private func heading(_ approval: Approval) -> some View {
+    Text(verb(approval.proposal.action)).font(.headline)
+    Text(approval.proposal.target).font(.system(.subheadline, design: .monospaced)).foregroundStyle(Theme.blue).lineLimit(1).truncationMode(.middle)
+  }
+}
+
+private struct Answers: View {
+  let approval: Approval
+  var done: () -> Void = {}
+  @Environment(Client.self) private var client
+  @Environment(\.dynamicTypeSize) private var type
+
+  var body: some View {
+    let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+    layout {
+      Button { answer(true) } label: { Text("Allow once").frame(maxWidth: .infinity) }
+        .buttonStyle(.borderedProminent)
+        .accessibilityLabel("Allow \(subject)")
+      Button { answer(false) } label: { Text("Don't allow").frame(maxWidth: .infinity) }
+        .buttonStyle(.bordered).tint(.white)
+        .accessibilityLabel("Don't allow \(subject)")
     }
+    .controlSize(.large)
+  }
+
+  private func answer(_ allow: Bool) {
+    done()
+    Task { await client.answer(approval, allow: allow) }
+  }
+
+  /// What the buttons are about, like "changing notes.md".
+  private var subject: String {
+    let target = approval.proposal.target
+    let file = URL(fileURLWithPath: target).lastPathComponent
+    return switch approval.proposal.action {
+    case "edit": "changing \(file)"
+    case "command", "run": "running \(target)"
+    case "read": "reading \(file)"
+    case "agent": "starting agent \(target)"
+    case "network", "fetch": "opening \(target)"
+    default: "\(approval.proposal.action) \(target)"
+    }
+  }
+}
+
+/// The whole request, for reading before answering.
+private struct ApprovalSheet: View {
+  let approval: Approval
+  @Environment(Client.self) private var client
+  @Environment(\.dismiss) private var dismiss
+
+  var body: some View {
+    NavigationStack {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 14) {
+          Text(approval.proposal.target).font(.system(.subheadline, design: .monospaced)).foregroundStyle(Theme.blue).textSelection(.enabled)
+          if !approval.proposal.preview.isEmpty {
+            Text(approval.proposal.preview).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+              .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+              .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+      }
+      .safeAreaInset(edge: .bottom) { Answers(approval: approval, done: { dismiss() }).padding(16).background(.black) }
+      .navigationTitle(verb(approval.proposal.action))
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+    }
+    .presentationBackground(.black)
+    // Answered somewhere else, or a pairing link needs the screen.
+    .onChange(of: client.approvals) { _, now in if !now.contains(where: { $0.id == approval.id }) { dismiss() } }
+    .onChange(of: client.incoming) { _, link in if link != nil { dismiss() } }
+  }
+}
+
+private func verb(_ action: String) -> String {
+  switch action {
+  case "edit": "Change"
+  case "command", "run": "Run"
+  case "read": "Read"
+  case "agent": "Start agent"
+  case "network", "fetch": "Open"
+  default: action.capitalized
   }
 }
 
@@ -200,6 +301,7 @@ private struct NeedsYou: View {
 
 private struct MachineCard: View {
   @Environment(Client.self) private var client
+  @Environment(\.dynamicTypeSize) private var type
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
@@ -207,16 +309,15 @@ private struct MachineCard: View {
       Card {
         if let sample = client.sample {
           VStack(spacing: 16) {
-            HStack(spacing: 0) {
-              Ring(label: "CPU", value: sample.cpu, tint: sample.cpu > 85 ? Theme.amber : Theme.blue)
-              Ring(label: "Memory", value: sample.memory.total > 0 ? sample.memory.used / sample.memory.total * 100 : 0, tint: Theme.blue)
-              Ring(label: "Graphics", value: sample.gpu ?? 0, tint: Theme.green, missing: sample.gpu == nil)
+            ViewThatFits(in: .horizontal) {
+              HStack(spacing: 0) { rings(sample) }
+              VStack(spacing: 16) { rings(sample) }
             }
             VStack(alignment: .leading, spacing: 6) {
               HStack {
                 Text("Processor").font(.caption.weight(.medium)).foregroundStyle(Theme.quiet)
                 Spacer()
-                Text(client.cpu.count < 2 ? "Collecting…" : "last \(client.cpu.count * 2) s").font(.caption).foregroundStyle(.white.opacity(0.4)).monospacedDigit()
+                Text(client.cpu.count < 2 ? "Collecting…" : "last \(client.cpu.count * 2) s").font(.caption).foregroundStyle(.white.opacity(0.6)).monospacedDigit()
               }
               Spark(points: client.cpu).frame(height: 44)
                 .background(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
@@ -224,18 +325,14 @@ private struct MachineCard: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Processor use over the last \(client.cpu.count * 2) seconds")
             Divider().overlay(Theme.line)
-            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
-              GridRow {
-                Fact(icon: "arrow.down.circle", text: "\(rate(sample.network.down)) down")
-                Fact(icon: "arrow.up.circle", text: "\(rate(sample.network.up)) up")
-              }
-              GridRow {
-                Fact(icon: "internaldrive", text: "\(bytes(sample.disk.free)) free")
-                if let battery = sample.battery {
-                  Fact(icon: battery.charging ? "battery.100percent.bolt" : "battery.75percent", text: "\(Int(battery.percent))%\(battery.charging ? ", charging" : "")")
-                } else {
-                  Fact(icon: "powerplug", text: "On power")
-                }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .leading), count: type.isAccessibilitySize ? 1 : 2), alignment: .leading, spacing: 10) {
+              Fact(icon: "arrow.down.circle", text: "\(rate(sample.network.down)) down")
+              Fact(icon: "arrow.up.circle", text: "\(rate(sample.network.up)) up")
+              Fact(icon: "internaldrive", text: "\(bytes(sample.disk.free)) free")
+              if let battery = sample.battery {
+                Fact(icon: battery.charging ? "battery.100percent.bolt" : "battery.75percent", text: "\(Int(battery.percent))%\(battery.charging ? ", charging" : "")")
+              } else {
+                Fact(icon: "powerplug", text: "On power")
               }
             }
             .font(.footnote)
@@ -248,6 +345,12 @@ private struct MachineCard: View {
       }
     }
   }
+
+  @ViewBuilder private func rings(_ sample: Sample) -> some View {
+    Ring(label: "CPU", value: sample.cpu, tint: sample.cpu > 85 ? Theme.amber : Theme.blue)
+    Ring(label: "Memory", value: sample.memory.total > 0 ? sample.memory.used / sample.memory.total * 100 : 0, tint: Theme.blue)
+    Ring(label: "Graphics", value: sample.gpu ?? 0, tint: Theme.green, missing: sample.gpu == nil)
+  }
 }
 
 private struct Ring: View {
@@ -255,6 +358,7 @@ private struct Ring: View {
   let value: Double
   let tint: Color
   var missing = false
+  @ScaledMetric(relativeTo: .subheadline) private var scaled: CGFloat = 74
 
   var body: some View {
     VStack(spacing: 8) {
@@ -265,9 +369,10 @@ private struct Ring: View {
           .rotationEffect(.degrees(-90))
           .animation(.smooth(duration: 0.8), value: value)
         Text(missing ? "–" : "\(Int(value.rounded()))%").font(.system(.subheadline, design: .rounded).weight(.bold))
+          .lineLimit(1).minimumScaleFactor(0.5).padding(.horizontal, 8)
           .contentTransition(.numericText()).animation(.snappy, value: Int(value))
       }
-      .frame(width: 74, height: 74)
+      .frame(width: min(scaled, 150), height: min(scaled, 150))
       Text(label).font(.caption).foregroundStyle(Theme.quiet)
     }
     .frame(maxWidth: .infinity)
@@ -313,7 +418,7 @@ private struct Spark: View {
 
 private struct Fact: View {
   let icon: String, text: String
-  var body: some View { Label(text, systemImage: icon).labelStyle(.titleAndIcon).foregroundStyle(.white.opacity(0.8)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading) }
+  var body: some View { Label(text, systemImage: icon).labelStyle(.titleAndIcon).foregroundStyle(.white.opacity(0.8)).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading) }
 }
 
 // MARK: - Agents
@@ -348,30 +453,42 @@ private struct Agents: View {
 
 private struct Row: View {
   let chat: Chat
+  @Environment(\.dynamicTypeSize) private var type
 
   var body: some View {
     HStack(alignment: .top, spacing: 12) {
       Status(chat: chat).padding(.top, 5)
       VStack(alignment: .leading, spacing: 3) {
-        Text(chat.title).font(.subheadline.weight(.semibold)).lineLimit(2)
-        Text(line).font(.footnote).foregroundStyle(Theme.quiet).lineLimit(1).contentTransition(.opacity)
-        HStack(spacing: 6) {
-          Text(chat.project)
-          Text("·")
-          Text(chat.who).lineLimit(1)
-          Text("·")
-          Text("\(compact(chat.tokensIn + chat.tokensOut)) tokens")
+        Text(chat.title).font(.subheadline.weight(.semibold)).lineLimit(type.isAccessibilitySize ? nil : 2)
+        Text(line).font(.footnote).foregroundStyle(Theme.quiet).lineLimit(type.isAccessibilitySize ? 3 : 1).contentTransition(.opacity)
+        Group {
+          if type.isAccessibilitySize {
+            Text("\(chat.project) · \(chat.who) · \(compact(chat.tokensIn + chat.tokensOut)) tokens")
+            time
+          } else {
+            HStack(spacing: 6) {
+              Text(chat.project)
+              Text("·")
+              Text(chat.who).lineLimit(1)
+              Text("·")
+              Text("\(compact(chat.tokensIn + chat.tokensOut)) tokens")
+            }
+          }
         }
-        .font(.caption2).foregroundStyle(.white.opacity(0.4))
+        .font(.caption2).foregroundStyle(.white.opacity(0.6))
       }
       Spacer(minLength: 0)
-      TimelineView(.periodic(from: .now, by: 30)) { _ in
-        Text(ago(chat.updated)).font(.caption2).foregroundStyle(.white.opacity(0.4)).monospacedDigit()
-      }
+      if !type.isAccessibilitySize { time.font(.caption2).foregroundStyle(.white.opacity(0.6)) }
     }
     .padding(.horizontal, 14)
     .padding(.vertical, 12)
     .accessibilityElement(children: .combine)
+  }
+
+  private var time: some View {
+    TimelineView(.periodic(from: .now, by: 30)) { _ in
+      Text(ago(chat.updated)).monospacedDigit()
+    }
   }
 
   private var line: String {
@@ -391,6 +508,7 @@ private struct Row: View {
 private struct Status: View {
   let chat: Chat
   @State private var spin = false
+  @Environment(\.accessibilityReduceMotion) private var still
   var body: some View {
     let tint = chat.waiting ? Theme.amber : chat.running ? Theme.green : chat.status == "failed" ? Theme.red : Color.white.opacity(0.3)
     ZStack {
@@ -398,7 +516,10 @@ private struct Status: View {
       if chat.running && !chat.waiting {
         Circle().trim(from: 0, to: 0.3).stroke(tint, lineWidth: 2).frame(width: 18, height: 18)
           .rotationEffect(.degrees(spin ? 360 : 0))
-          .onAppear { withAnimation(.linear(duration: 1).repeatForever(autoreverses: false)) { spin = true } }
+          .onAppear {
+            guard !still else { return }
+            withAnimation(.linear(duration: 1).repeatForever(autoreverses: false)) { spin = true }
+          }
       }
     }
     .frame(width: 18, height: 18)
@@ -411,7 +532,7 @@ private struct SectionTitle: View {
   var count: Int? = nil
   var body: some View {
     HStack(spacing: 8) {
-      Text(text).font(.title3.weight(.bold))
+      Text(text).font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader)
       if let count { Text("\(count)").font(.caption.weight(.bold)).padding(.horizontal, 8).padding(.vertical, 3).background(Theme.amber, in: Capsule()).foregroundStyle(.black) }
     }
     .padding(.top, 8)

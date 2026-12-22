@@ -1,7 +1,7 @@
 /** Who is using the page, and the account requests it can make. */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes } from "node:crypto";
-import { Accounts, AccountError, MailUnreachable, Outbox, ResendMailer, testEmail, type Email, type Mailer } from "@specialise/accounts";
+import { Accounts, AccountError, MailNotSetUp, MailUnreachable, Outbox, ResendMailer, testEmail, type Email, type Mailer } from "@specialise/accounts";
 import type { KeyStore } from "@specialise/engine";
 import { z } from "zod";
 import type { Store } from "./store.ts";
@@ -52,10 +52,14 @@ class Mail implements Mailer {
     try {
       await current.send(email);
     } catch (error) {
-      // Only a relay that couldn't be reached or isn't working falls back. Any other answer (refused address, busy) is passed on.
-      if (current.kind !== "relay" || !(error instanceof MailUnreachable)) throw error;
+      // When delivery itself is broken (the relay can't be reached or isn't working, or Resend turns down the key or
+      // sender), the code still has to reach the person, so it stays on this computer. An answer about this one email
+      // (the address is refused, or it's busy) is passed on, so a mistyped address is never confirmed.
+      const broken = (current.kind === "relay" && error instanceof MailUnreachable) || error instanceof MailNotSetUp;
+      if (!broken) throw error;
       const cause = error.cause instanceof Error ? error.cause.cause ?? error.cause : error.cause;
-      console.error(`Couldn't reach SPECIALISE's email relay (${cause instanceof Error ? cause.message : error.message}), so this email stays on this computer.`);
+      const where = current.kind === "relay" ? "SPECIALISE's email relay" : "Resend";
+      console.error(`${where} couldn't send this (${cause instanceof Error ? cause.message : error.message}), so this email stays on this computer.`);
       this.kept = true;
       await this.#outbox.send(email);
     }
@@ -120,7 +124,8 @@ class Relay implements Mailer {
       throw new MailUnreachable("Couldn't reach the email service. Check your connection and try again.", { cause });
     });
     const json = (response.headers.get("content-type") ?? "").toLowerCase().includes("json");
-    if (response.status === 404 || response.status >= 500 || (!json && response.status !== 429)) {
+    // Anything but an answer about this one email (422: the address; 429: busy) means the relay isn't working for us.
+    if ((response.status >= 400 && response.status !== 422 && response.status !== 429) || (!json && response.status !== 429)) {
       await response.arrayBuffer().catch(() => undefined);
       throw new MailUnreachable(`The email relay answered ${response.status}.`);
     }

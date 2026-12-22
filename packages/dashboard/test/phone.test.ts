@@ -140,7 +140,7 @@ test("a phone gets only the listed requests, and needs to be signed in for most"
   const code = /\b(\d{6})\b/.exec(mail.at(-1)?.text ?? "")?.[1];
   const mine = (await api("verifyCode", { challenge: body.challenge, code })).body.session;
   assert.equal((await api("me", {}, mine)).status, 200);
-  assert.ok((await call("accountSessions")).some((one: { label: string }) => one.label === "Test iPhone (SPECIALISE for iPhone)"));
+  assert.ok((await call("accountSessions")).some((one: { label: string }) => one.label === "SPECIALISE for iPhone"));
 });
 
 test("the live stream carries what changes, and forgetting a phone ends it and its token", async (t) => {

@@ -16,7 +16,7 @@ rmdirSync(dir);
 
 if (process.argv.includes("--site")) {
   mkdirSync("dist/fonts", { recursive:true });
-  for (const name of ["index.html","styles.css","tools.js","engine.js","scenes.js","fonts/anybody.woff2","fonts/schibsted.woff2","specialise-source.zip"]) {
+  for (const name of ["index.html","404.html","social.jpg","styles.css","tools.js","engine.js","scenes.js","fonts/anybody.woff2","fonts/schibsted.woff2","specialise-source.zip"]) {
     copyFileSync(name,join("dist",name));
   }
   // The install-with-npm package, served as /specialise.tgz.

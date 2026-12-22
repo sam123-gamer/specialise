@@ -48,13 +48,12 @@ export function Phones() {
       {waiting && (
         <div className="phone-pair">
           <img className="acct-qr" alt="QR code to scan with the SPECIALISE iPhone app" src={"data:image/svg+xml;utf8," + encodeURIComponent(pairing.qr)} />
-          <p>Scan this with your iPhone's Camera, or pick this computer in the SPECIALISE app and enter the code:</p>
-          <p className="phone-code">{pairing.code}</p>
+          <p>Scan this with your iPhone's Camera. It opens SPECIALISE and pairs this computer, after you confirm. No camera? Copy the link and paste it in the app.</p>
           <p>Works for <span className="tabular">{clock(left)}</span> more.</p>
           <div className="acct-row"><Button onClick={copy}>Copy link</Button><Button kind="quiet" onClick={() => setPairing(null)}>Done</Button></div>
         </div>
       )}
-      {expired && <p>That code has ended.</p>}
+      {expired && <p>That QR code has ended.</p>}
       {data && data.devices.length > 0 && (
         <ul className="acct-list" aria-label="Paired phones">
           {data.devices.map((one) => (
@@ -68,7 +67,7 @@ export function Phones() {
       <Alert problem={problem} />
       {data && (
         <div className="acct-row">
-          {!waiting && <Button kind="solid" onClick={pair}>{expired ? "Show a new code" : "Pair a phone"}</Button>}
+          {!waiting && <Button kind="solid" onClick={pair}>{expired ? "Show a new QR code" : "Pair a phone"}</Button>}
           {data.on && <Button onClick={act(async () => { await call("stopPhoneAccess"); setPairing(null); })}>Turn off phone access</Button>}
         </div>
       )}

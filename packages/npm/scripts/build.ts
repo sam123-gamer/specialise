@@ -62,7 +62,7 @@ await build({
     // `spc install` runs the packaged service. The page is already built and npm has linked spc.
     rewrite("cli/src/install/index.ts", [
       [/const main = join\(repo, [^\n]*\n/, 'const main = join(import.meta.dirname, "specialise-server.mjs");\n'],
-      [/ {2}for \(const line of linkSpc\(\)\)[\s\S]*?nothing else was changed\."\);\n/, '  if (main.includes(`${"_"}npx`)) throw new Error("Install it first: npm install -g https://specialise.sammit-b13.workers.dev/specialise.tgz");\n'],
+      [/ {2}for \(const line of linkSpc\(\)\)[\s\S]*?nothing else was changed\."\);\n/, '  if (main.includes(`${"_"}npx`)) throw new Error("Install it first: npm i -g specialise");\n'],
     ]),
   ],
   // One folder, so a file finds its neighbours and ../web from wherever it lands.
@@ -74,10 +74,14 @@ for (const name of ["specialise", "spc"]) {
   await chmod(file, 0o755);
 }
 await cp(web, join(stage, "web", "dist"), { recursive: true });
-await cp(join(packages, "cli", "README.md"), join(stage, "README.md"));
+await cp(join(packages, "npm", "README.md"), join(stage, "README.md"));
 await writeFile(join(stage, "package.json"), `${JSON.stringify({
   name: "specialise", version: own.version, type: "module",
   description: "Agents that code, deploy and look after your domains, on your computer.",
+  keywords: ["agents", "coding-agent", "ai", "dashboard", "deploy", "cli", "claude-code", "opencode"],
+  homepage: "https://specialise.sammit-b13.workers.dev",
+  repository: { type: "git", url: "git+https://github.com/sam123-gamer/specialise.git" },
+  bugs: { url: "https://github.com/sam123-gamer/specialise/issues" },
   engines: { node: ">=24" },
   bin: { specialise: "bin/specialise.mjs", spc: "bin/spc.mjs" },
   files: ["bin", "web"],

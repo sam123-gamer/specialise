@@ -3,7 +3,6 @@ import SwiftUI
 @main
 struct SpecialiseApp: App {
   @State private var client = Client()
-  @State private var switching: PairLink?
 
   var body: some Scene {
     WindowGroup {
@@ -13,17 +12,7 @@ struct SpecialiseApp: App {
         .tint(Theme.blue)
         // The QR code on the Mac opens here from the Camera app.
         .onOpenURL { url in
-          guard let link = PairLink.parse(url.absoluteString) else { return }
-          if client.phase == .connect { client.incoming = link } else { switching = link }
-        }
-        .confirmationDialog("Pair with \(switching?.name ?? "this Mac")?", isPresented: Binding(get: { switching != nil }, set: { if !$0 { switching = nil } }), titleVisibility: .visible) {
-          Button("Pair with \(switching?.name ?? "this Mac")") {
-            let link = switching
-            client.forgetMac()
-            client.incoming = link
-          }
-        } message: {
-          Text("This phone stops showing \(client.mac ?? "the Mac it's paired with now").")
+          if let link = PairLink.parse(url.absoluteString) { client.offer(link) }
         }
     }
   }
@@ -33,14 +22,38 @@ struct Root: View {
   @Environment(Client.self) private var client
 
   var body: some View {
+    @Bindable var client = client
     Group {
       switch client.phase {
       case .connect: ConnectView()
-      case .signIn: SignInView()
+      // A different Mac starts its sign-in from scratch.
+      case .signIn: SignInView().id(client.connection?.secret)
       case .live: LiveView()
       }
     }
     .animation(.smooth(duration: 0.35), value: client.phase)
+    .overlay { if client.pairing { Busy(text: "Pairing…") } }
+    // Every link is confirmed first, whether it was opened or pasted.
+    .alert("Pair with \(name(client.incoming)) at \(client.incoming?.host ?? "")?",
+           isPresented: Binding(get: { client.incoming != nil }, set: { if !$0 { client.incoming = nil } }),
+           presenting: client.incoming) { link in
+      Button("Pair") { client.confirm(link) }
+      Button("Cancel", role: .cancel) {}
+    } message: { _ in
+      Text(client.connection == nil ? "Only continue if this is your Mac and you just asked it for a code."
+        : "Only continue if this is your Mac. Once it pairs, this phone stops showing \(client.mac ?? "the current Mac").")
+    }
+    // The Connect screen shows problems itself.
+    .alert("Couldn't pair", isPresented: Binding(get: { client.pairProblem != nil && client.phase != .connect }, set: { if !$0 { client.pairProblem = nil } })) {
+      Button("OK", role: .cancel) {}
+    } message: {
+      Text(client.pairProblem ?? "")
+    }
+  }
+
+  private func name(_ link: PairLink?) -> String {
+    guard let name = link?.name, !name.isEmpty else { return "this Mac" }
+    return name
   }
 }
 
@@ -54,8 +67,8 @@ enum Theme {
   static let line = Color.white.opacity(0.08)
   static let quiet = Color.white.opacity(0.55)
 
-  /// Wide and heavy, like the website's display face.
-  static func display(_ size: CGFloat) -> Font { .system(size: size, weight: .heavy).width(.expanded) }
+  /// Wide and heavy, like the website's display face. Follows the person's text size.
+  static func display(_ style: Font.TextStyle) -> Font { .system(style, weight: .heavy).width(.expanded) }
 }
 
 /// The SPECIALISE mark: a black circle with a white plus, on the website's blue.
@@ -67,7 +80,7 @@ struct Mark: View {
       .frame(width: size, height: size)
       .overlay {
         Circle().fill(Color(white: 0.11)).frame(width: size * 0.64)
-        Image(systemName: "plus").font(.system(size: size * 0.36, weight: .black)).foregroundStyle(.white)
+        Image(systemName: "plus").resizable().scaledToFit().fontWeight(.black).frame(width: size * 0.3).foregroundStyle(.white)
       }
       .accessibilityHidden(true)
   }

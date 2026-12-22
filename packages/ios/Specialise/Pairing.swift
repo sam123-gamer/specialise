@@ -68,6 +68,26 @@ enum Pairing {
     return mac.map { String(format: "%02x", $0) }.joined()
   }
 
+  /// Whether a host can only be on the local network: a private or link-local address, or a .local name.
+  static func isLocal(_ host: String) -> Bool {
+    var text = host.lowercased()
+    if text.hasPrefix("["), text.hasSuffix("]") { text = String(text.dropFirst().dropLast()) }
+    if text.contains(":") {
+      guard let address = IPv6Address(String(text.prefix { $0 != "%" })) else { return false }
+      let bytes = [UInt8](address.rawValue)
+      return (bytes[0] == 0xfe && bytes[1] & 0xc0 == 0x80) || bytes[0] & 0xfe == 0xfc
+    }
+    let parts = text.split(separator: ".", omittingEmptySubsequences: false)
+    // Plain dotted decimal only: a leading zero would be read as octal when connecting.
+    let numbers = parts.compactMap { part in UInt8(part).flatMap { String($0) == part ? $0 : nil } }
+    if parts.count == 4 && numbers.count == 4 {
+      let (a, b) = (numbers[0], numbers[1])
+      return a == 10 || (a == 172 && (16...31).contains(b)) || (a == 192 && b == 168) || (a == 169 && b == 254) || (a == 100 && (64...127).contains(b))
+    }
+    let name = text.hasSuffix(".") ? String(text.dropLast()) : text
+    return name.hasSuffix(".local") && name.count > 6 && name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == ".") }
+  }
+
   static func base(host: String, port: Int) -> URL? {
     var parts = URLComponents()
     parts.scheme = "https"
@@ -105,7 +125,10 @@ struct NearbyMac: Identifiable, Hashable {
 final class Nearby {
   private(set) var macs: [NearbyMac] = []
   private(set) var searching = false
+  /// Why nothing can be found, such as Local Network access being off.
+  private(set) var trouble: String?
   private var browser: NWBrowser?
+  private var retry: Task<Void, Never>?
 
   func start() {
     guard browser == nil else { return }
@@ -118,11 +141,26 @@ final class Nearby {
       }
       Task { @MainActor in self?.macs = found.sorted { $0.name < $1.name } }
     }
-    browser.stateUpdateHandler = { [weak self] state in
+    browser.stateUpdateHandler = { [weak self, weak browser] state in
       Task { @MainActor in
+        // Late news from a browser that has been replaced or stopped is ignored.
+        guard let self, let browser, self.browser === browser else { return }
         switch state {
-        case .ready: self?.searching = true
-        case .failed, .cancelled: self?.searching = false
+        case .ready:
+          self.searching = true
+          self.trouble = nil
+        case .waiting:
+          self.searching = false
+          self.trouble = "SPECIALISE can't look for your Mac. Check that Wi-Fi is on and Local Network is allowed for this app in Settings."
+        case .failed:
+          self.searching = false
+          self.trouble = "Searching this Wi-Fi failed. If it keeps happening, check that Local Network is allowed for this app in Settings."
+          browser.cancel()
+          self.browser = nil
+          self.retry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            if !Task.isCancelled { self?.start() }
+          }
         default: break
         }
       }
@@ -132,6 +170,8 @@ final class Nearby {
   }
 
   func stop() {
+    retry?.cancel()
+    retry = nil
     browser?.cancel()
     browser = nil
     searching = false

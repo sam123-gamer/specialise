@@ -54,7 +54,7 @@ export class ResendMailer implements Mailer {
     if (response.ok) return;
     const body = await response.json().catch(() => ({})) as { message?: unknown };
     const why = typeof body.message === "string" ? body.message : `It answered ${response.status}.`;
-    if (response.status === 401 || response.status === 403) throw new Error(`The email service refused the key or sender. ${why}`);
+    if (response.status === 401 || response.status === 403) throw new MailNotSetUp(`The email service refused the key or sender. ${why}`);
     if (response.status === 429) throw new Error("The email service is busy. Wait a minute and ask for a new code.");
     throw new Error(`The email couldn't be sent. ${why}`);
   }
@@ -62,6 +62,9 @@ export class ResendMailer implements Mailer {
 
 /** The request never got an answer: no network, a timeout or a redirect. */
 export class MailUnreachable extends Error {}
+
+/** The email service turned down the key or the sender: delivery isn't set up right, whoever the email is for. */
+export class MailNotSetUp extends Error {}
 
 /**
  * Sends through SPECIALISE's own relay, so nobody needs a key. Only the

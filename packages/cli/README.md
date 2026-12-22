@@ -2,16 +2,16 @@
 
 ## Run it with Node.js
 
-With Node 24 or newer, no npm account or download folder needed:
+Needs Node.js 24 or newer:
 
 ```bash
-npx https://specialise.sammit-b13.workers.dev/specialise.tgz
+npx specialise
 ```
 
 Or install it once, then run `specialise` (opens the dashboard), `specialise tui` (terminal app) or `spc`:
 
 ```bash
-npm install -g https://specialise.sammit-b13.workers.dev/specialise.tgz
+npm i -g specialise
 ```
 
 Run the same command again to update. `spc install` needs the installed version, not npx. The rest of this page is about running from the source.

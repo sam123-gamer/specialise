@@ -14,3 +14,12 @@ CLAUDE.md
 
 /specialise-source.zip
 /SPECIALISE-mac-arm64.zip
+
+# Secrets and local state that must never be committed
+.dev.vars
+.dev.vars.*
+*.pem
+*.db
+*.db-shm
+*.db-wal
+.wrangler/

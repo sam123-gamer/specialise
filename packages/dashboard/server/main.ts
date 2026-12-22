@@ -29,6 +29,8 @@ if (!Number.isInteger(port) || port < 0 || port > 65_535) {
   process.exit(1);
 }
 
+// The first start sets up a database and keys, which takes a few seconds; say so straight away.
+if (!process.env.SPECIALISE_SERVICE) console.log("Starting SPECIALISE…");
 await secureFolder(values.data);
 const secret = randomBytes(32).toString("base64url");
 const path = settingsPath();
@@ -46,12 +48,20 @@ const link = `http://127.0.0.1:${app.port}/#key=${secret}`;
 console.log(process.env.SPECIALISE_SERVICE ? `SPECIALISE is running on port ${app.port}.`
   : `SPECIALISE is running. Open this link, and don't share it:\n\n  ${link}\n\nPress Ctrl+C to stop.`);
 
-if (!values["no-open"] && process.platform === "darwin") {
+/** The system's own way to open a file in the default browser. */
+const OPENER: Partial<Record<NodeJS.Platform, [string, string[]]>> = {
+  darwin: ["/usr/bin/open", []],
+  linux: ["xdg-open", []],
+  win32: ["cmd", ["/c", "start", '""']],
+};
+const opener = OPENER[process.platform];
+
+if (!values["no-open"] && opener) {
   // Other users of this computer can see a command's arguments, so the link goes through a private file.
   const page = join(values.data, "open.html");
   await mkdir(values.data, { recursive: true, mode: 0o700 });
   await writeFile(page, `<!doctype html><meta charset="utf-8"><title>SPECIALISE</title><script>location.replace(${JSON.stringify(link)})</script>`, { mode: 0o600 });
-  execFile("/usr/bin/open", [page], () => {});
+  execFile(opener[0], [...opener[1], page], { windowsHide: true }, () => {});
   // Commands that agents run could read it, so it doesn't stay.
   setTimeout(() => void rm(page, { force: true }), 10_000).unref();
 }

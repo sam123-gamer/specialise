@@ -192,6 +192,8 @@ for (const [name, reply] of [
   ["isn't there (404)", { status: 404, body: "not found", headers: { "content-type": "text/plain" } }],
   ["is down (503)", { status: 503, body: { message: "down" } }],
   ["isn't the relay (html)", { status: 200, body: "<html></html>", headers: { "content-type": "text/html" } }],
+  ["doesn't know this email (400)", { status: 400, body: { message: "That isn't an email SPECIALISE sends." } }],
+  ["can't send from its domain yet (502)", { status: 502, body: { message: "SPECIALISE can't email this address yet." } }],
 ] as const) {
   test(`a relay that ${name} leaves the code on this computer`, async (t) => {
     const relay = await fakeService(t, () => reply);
@@ -224,4 +226,16 @@ test("a relay that refuses is reported, not worked around", async (t) => {
 test("the test runner never sends real mail by itself", async (t) => {
   const { post } = await launch(t, { RESEND_API_KEY: "re_not_a_real_key" });
   assert.equal((await post("accountState")).body.mail, "outbox");
+});
+
+test("your own Resend key that Resend turns down leaves the code on this computer", async (t) => {
+  const resend = await fakeService(t, () => ({ status: 403, body: { message: "You can only send testing emails to your own email address." } }));
+  const { post, mail, lastCode } = await launch(t, { RESEND_API_KEY: "re_refused_key_for_tests", SPECIALISE_RESEND_URL: resend.url });
+  const logged = t.mock.method(console, "error", () => {});
+  assert.equal((await post("accountState")).body.mail, "resend");
+  const { body } = await post("signUp", { email: "someone-else@example.com", name: "B", password });
+  assert.equal(mail.length, 1);
+  assert.equal((await post("accountState")).body.kept, true);
+  assert.ok(logged.mock.calls.some((call) => String(call.arguments[0]).startsWith("Resend couldn't send this")));
+  assert.ok((await post("verifyCode", { challenge: body.challenge, code: lastCode() })).body.session);
 });

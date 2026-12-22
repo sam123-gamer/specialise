@@ -372,7 +372,7 @@ export class PhoneServer {
       if (!body) return;
       const parsed = input.safeParse(body.value);
       if (!parsed.success) return this.#send(response, 400, { error: parsed.error.issues[0]?.message ?? "Something in that request is wrong." });
-      this.#send(response, 200, await asCaller({ session, device: `${phone.name} (SPECIALISE for iPhone)` }, () => run(parsed.data)));
+      this.#send(response, 200, await asCaller({ session, device: "SPECIALISE for iPhone" }, () => run(parsed.data)));
     } catch (error) {
       if (error instanceof AccountError) {
         return this.#send(response, error.code === "signed_out" ? 401 : 400, { error: error.message, code: error.code, retryAfter: error.retryAfterSeconds ?? null });

@@ -77,8 +77,12 @@ final class Client {
   private(set) var connection: Connection?
   private(set) var session: String?
   var phase: Phase { connection == nil ? .connect : session == nil ? .signIn : .live }
-  /// A pairing link opened from the Camera app, waiting for the Connect screen.
+  /// A pairing link (opened or pasted) waiting for the person to confirm it.
   var incoming: PairLink?
+  private(set) var pairing = false
+  var pairProblem: String?
+  /// Why this phone is back on the Connect screen, when the Mac forgot it.
+  private(set) var forgotten: String?
 
   private(set) var user: User?
   /// Where codes go: "resend" or "relay" email them; "outbox" shows them on the Mac.
@@ -91,11 +95,19 @@ final class Client {
   private(set) var today: Day?
   /// The live connection to the Mac is open.
   private(set) var live = false
+  /// When the Mac was last heard from on the live connection.
+  private(set) var lastHeard: Date?
   private(set) var lost: String?
+  /// The numbers on screen are old: the Mac has gone quiet.
+  var stale: Bool { !live && lastHeard != nil }
 
   private var stream: Task<Void, Never>?
   private var pulse: Task<Void, Never>?
   private var dayRefresh: Task<Void, Never>?
+  private var watchdog: Task<Void, Never>?
+  private var search: Task<Bool, Never>?
+  /// Silence longer than this means the connection is dead; the Mac's heartbeat is every 20 s.
+  private static let quietLimit: TimeInterval = 45
 
   init() {
     connection = Vault.get("connection").flatMap { try? JSONDecoder().decode(Connection.self, from: Data($0.utf8)) }
@@ -106,24 +118,39 @@ final class Client {
 
   /// A pasted link: a pairing link from the Mac's QR code, or the private link on the Mac itself.
   func connect(_ text: String) async throws {
-    if let link = PairLink.parse(text) { return try await pair(with: link) }
+    if let link = PairLink.parse(text) { return offer(link) }
     guard let found = Connection.local(text) else {
       throw Problem(message: "That isn't a SPECIALISE link. Scan the QR code on your Mac, or paste the link under it.")
     }
     try await keep(found)
   }
 
-  /// Pairs from the QR code: the certificate must match the one in the code.
-  func pair(with link: PairLink) async throws {
-    guard let base = Pairing.base(host: link.host, port: link.port) else { throw Problem(message: "That pairing link is damaged. Make a new one on your Mac.") }
-    try await pair(base: base, code: link.code, fingerprint: link.fingerprint, name: link.name)
+  /// Holds a pairing link until the person confirms it. Only Macs on the local network are accepted.
+  func offer(_ link: PairLink) {
+    pairProblem = nil
+    guard Pairing.isLocal(link.host) else {
+      pairProblem = "That link points to \(link.host), which isn't on your local network, so this phone won't pair with it. Scan the QR code on your own Mac."
+      return
+    }
+    incoming = link
   }
 
-  /// Pairs with a Mac found nearby, using the code it shows. Its certificate is trusted from then on.
-  func pair(with mac: NearbyMac, code: String) async throws {
-    let address = try await Nearby.resolve(mac)
-    guard let base = Pairing.base(host: address.host, port: address.port) else { throw Problem(message: "Couldn't find that Mac's address.") }
-    try await pair(base: base, code: code, fingerprint: mac.fingerprint, name: mac.name)
+  /// The person said yes. Runs on its own, so no view going away can cancel it.
+  func confirm(_ link: PairLink) {
+    incoming = nil
+    guard !pairing else { return }
+    pairing = true
+    pairProblem = nil
+    Task {
+      do { try await pair(with: link) } catch { pairProblem = error.localizedDescription }
+      pairing = false
+    }
+  }
+
+  /// Pairs from the QR code: the certificate must match the one in the code.
+  private func pair(with link: PairLink) async throws {
+    guard Pairing.isLocal(link.host), let base = Pairing.base(host: link.host, port: link.port) else { throw Problem(message: "That pairing link is damaged. Make a new one on your Mac.") }
+    try await pair(base: base, code: link.code, fingerprint: link.fingerprint, name: link.name)
   }
 
   private func pair(base: URL, code: String, fingerprint: String, name: String) async throws {
@@ -147,23 +174,42 @@ final class Client {
     try await keep(paired)
   }
 
-  /// Checks a connection answers before keeping it.
+  /// Checks a connection answers before keeping it. Whatever was there before is only dropped now.
   private func keep(_ found: Connection) async throws {
     let state = try await send("accountState", [:], via: found, session: nil)
+    let saved = String(data: try JSONEncoder().encode(found), encoding: .utf8)
+    if connection != nil { forgetMac() }
     mail = ((try? JSONSerialization.jsonObject(with: state)) as? [String: Any])?["mail"] as? String
+    lost = nil
+    forgotten = nil
+    pairProblem = nil
     connection = found
     if let name = found.name { mac = name }
-    Vault.set(String(data: try JSONEncoder().encode(found), encoding: .utf8), for: "connection")
+    Vault.set(saved, for: "connection")
   }
 
   func forgetMac() {
     stop()
+    clearData()
     connection = nil
     session = nil
-    user = nil
     mac = nil
+    forgotten = nil
     Vault.set(nil, for: "connection")
     Vault.set(nil, for: "session")
+  }
+
+  /// Nothing from one account or Mac may show up under the next.
+  private func clearData() {
+    chats = []
+    approvals = []
+    sample = nil
+    cpu = []
+    today = nil
+    mail = nil
+    user = nil
+    lost = nil
+    lastHeard = nil
   }
 
   func readMail() async {
@@ -200,8 +246,8 @@ final class Client {
   func signOut() async {
     _ = try? await call("signOut")
     stop()
+    clearData()
     session = nil
-    user = nil
     Vault.set(nil, for: "session")
   }
 
@@ -218,25 +264,42 @@ final class Client {
         try? await Task.sleep(for: .seconds(15))
       }
     }
+    watchdog = Task { [weak self] in
+      while !Task.isCancelled {
+        try? await Task.sleep(for: .seconds(5))
+        self?.checkQuiet()
+      }
+    }
+  }
+
+  private func checkQuiet() {
+    if live, let lastHeard, Date.now.timeIntervalSince(lastHeard) > Self.quietLimit { live = false }
   }
 
   func stop() {
     stream?.cancel(); stream = nil
     pulse?.cancel(); pulse = nil
     dayRefresh?.cancel(); dayRefresh = nil
+    watchdog?.cancel(); watchdog = nil
     live = false
   }
 
   func refresh() async {
+    // An answer that arrives after signing out or switching Macs is thrown away.
+    let asked = session
     do {
       let overview = try JSONDecoder().decode(Overview.self, from: try await call("overview"))
+      guard session == asked else { return }
       chats = overview.chats.sorted { $0.updated > $1.updated }
       approvals = overview.approvals
       lost = nil
-    } catch { note(error) }
+    } catch {
+      guard session == asked else { return }
+      note(error)
+    }
     await loadToday()
-    if user == nil, let data = try? await call("me") { user = try? JSONDecoder().decode(User.self, from: data) }
-    if mac == nil, let data = try? await call("machineScan"), let scan = try? JSONDecoder().decode(Scan.self, from: data) {
+    if user == nil, let data = try? await call("me"), session == asked { user = try? JSONDecoder().decode(User.self, from: data) }
+    if mac == nil, let data = try? await call("machineScan"), session == asked, let scan = try? JSONDecoder().decode(Scan.self, from: data) {
       mac = scan.hardware.chip.isEmpty ? scan.hardware.model : scan.hardware.chip
     }
   }
@@ -250,7 +313,8 @@ final class Client {
   }
 
   private func loadToday() async {
-    guard let data = try? await call("days", ["count": 1]), let days = try? JSONDecoder().decode([Day].self, from: data) else { return }
+    let asked = session
+    guard let data = try? await call("days", ["count": 1]), session == asked, let days = try? JSONDecoder().decode([Day].self, from: data) else { return }
     today = days.last
   }
 
@@ -260,8 +324,9 @@ final class Client {
       do {
         var request = URLRequest(url: connection.live)
         sign(&request, via: connection, session: session)
-        request.timeoutInterval = 90
+        request.timeoutInterval = Self.quietLimit
         let (bytes, response) = try await connection.session().bytes(for: request)
+        if Task.isCancelled { return }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if status == 401 {
           let answer = try? await JSONDecoder().decode(Answer.self, from: bytes.lines.reduce(into: "") { $0 += $1 }.data(using: .utf8) ?? Data())
@@ -269,22 +334,71 @@ final class Client {
           signedOut(); return
         }
         guard status == 200 else { throw Problem(message: "The Mac answered \(status).") }
-        live = true
-        lost = nil
+        heard()
         wait = 1
         await refresh()
-        for try await line in bytes.lines where line.hasPrefix("data:") {
-          handle(Data(line.dropFirst(5).utf8))
+        // Every line counts as a sign of life, the heartbeat comments included.
+        for try await line in bytes.lines {
+          if Task.isCancelled { return }
+          heard()
+          if line.hasPrefix("data:") { handle(Data(line.dropFirst(5).utf8)) }
         }
         live = false
       } catch {
         live = false
         if Task.isCancelled { return }
         lost = "Can't reach your Mac. Trying again…"
+        // Its address may have changed since pairing.
+        if connection.kind == .paired, await rediscover() { wait = 1; continue }
       }
       try? await Task.sleep(for: .seconds(wait))
       wait = min(wait * 2, 20)
     }
+  }
+
+  private func heard() {
+    lastHeard = .now
+    if !live { live = true }
+    if lost != nil { lost = nil }
+  }
+
+  // MARK: Finding the Mac again
+
+  /// Looks for the paired Mac at a new address. True if it was found there and saved.
+  private func rediscover() async -> Bool {
+    if let search { return await search.value }
+    let task = Task { await findMac() }
+    search = task
+    let found = await task.value
+    search = nil
+    return found
+  }
+
+  /// The advert only suggests an address. The pinned certificate decides whether it is the Mac.
+  private func findMac() async -> Bool {
+    guard let old = connection, old.kind == .paired, let fingerprint = old.fingerprint else { return false }
+    let nearby = Nearby()
+    nearby.start()
+    defer { nearby.stop() }
+    var tried: Set<String> = []
+    for _ in 0..<20 {
+      try? await Task.sleep(for: .milliseconds(250))
+      for found in nearby.macs where found.fingerprint == fingerprint && !tried.contains(found.id) {
+        tried.insert(found.id)
+        guard let address = try? await Nearby.resolve(found), Pairing.isLocal(address.host),
+              let base = Pairing.base(host: address.host, port: address.port), base != old.base else { continue }
+        var moved = old
+        moved.base = base
+        var hello = URLRequest(url: base.appending(path: "phone/hello"))
+        hello.timeoutInterval = 8
+        guard let (_, response) = try? await moved.session().data(for: hello), (response as? HTTPURLResponse)?.statusCode == 200,
+              connection == old, let data = try? JSONEncoder().encode(moved) else { continue }
+        connection = moved
+        Vault.set(String(data: data, encoding: .utf8), for: "connection")
+        return true
+      }
+    }
+    return false
   }
 
   private func handle(_ data: Data) {
@@ -327,6 +441,7 @@ final class Client {
 
   private func signedOut() {
     stop()
+    clearData()
     session = nil
     Vault.set(nil, for: "session")
   }
@@ -336,8 +451,16 @@ final class Client {
   @discardableResult
   private func call(_ name: String, _ input: [String: Any] = [:]) async throws -> Data {
     guard let connection else { throw Problem(message: "Connect to your Mac first.") }
-    do { return try await send(name, input, via: connection, session: session) } catch let problem as Problem where problem.code == "signed_out" && name != "signIn" {
-      signedOut()
+    do { return try await send(name, input, via: connection, session: session) } catch let problem as Problem {
+      if problem.code == "unreachable", connection.kind == .paired, await rediscover(), let moved = self.connection {
+        // The stream is still waiting on the old address.
+        if stream != nil {
+          stream?.cancel()
+          stream = Task { [weak self] in await self?.listen() }
+        }
+        return try await send(name, input, via: moved, session: session)
+      }
+      if problem.code == "signed_out", name != "signIn", self.connection == connection { signedOut() }
       throw problem
     }
   }
@@ -351,7 +474,7 @@ final class Client {
     request.httpBody = try JSONSerialization.data(withJSONObject: input)
     let data: Data, response: URLResponse
     do { (data, response) = try await connection.session().data(for: request) } catch {
-      throw Problem(message: "Can't reach your Mac. Check SPECIALISE is open and this phone is on the same network.")
+      throw Problem(message: "Can't reach your Mac. Check SPECIALISE is open and this phone is on the same network.", code: "unreachable")
     }
     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
     if status == 200 { return data }
@@ -366,15 +489,16 @@ final class Client {
 
   /// The Mac forgot this phone: go back to pairing.
   private func unpaired() {
+    let name = connection?.name ?? mac ?? ""
     forgetMac()
-    lost = nil
+    forgotten = "\(name.isEmpty ? "Your Mac" : name) forgot this phone. Pair again to keep watching."
   }
 
   private func sign(_ request: inout URLRequest, via connection: Connection, session: String?) {
     request.setValue("Bearer \(connection.secret)", forHTTPHeaderField: "authorization")
     if let session { request.setValue(session, forHTTPHeaderField: "x-specialise-session") }
     // Shown in the account's session list on the Mac.
-    request.setValue("SPECIALISE-iPhone/0.1 (iPhone; iOS)", forHTTPHeaderField: "user-agent")
+    request.setValue("SPECIALISE-iPhone/1.0 (iPhone; iOS)", forHTTPHeaderField: "user-agent")
   }
 }
 
